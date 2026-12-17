@@ -1,0 +1,185 @@
+import { Input, LeaseHeader } from './openapi';
+import { ApiHeader } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Put,
+  Headers,
+  Param,
+  Query,
+  HttpCode,
+  Inject,
+} from '@nestjs/common';
+import { ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { Access, Actor, Caller } from './access';
+import { Evaluations, permissions } from './evaluations';
+import { CONFIG } from './config/config.loader';
+import { ModuleConfig } from './config/config.types';
+@ApiSecurity('apiKey')
+@ApiTags('Evaluations')
+@Controller()
+export class ApiController {
+  constructor(
+    private evaluations: Evaluations,
+    @Inject(CONFIG) private cfg: ModuleConfig,
+  ) {}
+  @Access('author', 'reader', 'supervisor', 'host')
+  @Get('session')
+  session(@Caller() a: Actor) {
+    return {
+      roles: a.roles,
+      scope: a.scope,
+      mcpEnabled: this.cfg.mcp?.enabled === true,
+      authenticated: this.cfg.auth.enabled,
+      internalEnabled: !!this.cfg.supervisor?.enabled,
+    };
+  }
+  @Access(...permissions.createDataset)
+  @Input('createDataset')
+  @Post('datasets')
+  createDataset(@Caller() a: Actor, @Body() body: unknown) {
+    return this.evaluations.createDataset(a, body);
+  }
+  @Access(...permissions.datasets)
+  @Get('datasets')
+  datasets(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
+    return this.evaluations.datasets(a, limit, offset);
+  }
+  @Access(...permissions.dataset)
+  @Get('datasets/:id')
+  dataset(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.dataset(a, id);
+  }
+  @Access(...permissions.launch)
+  @Input('launch')
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @Post('experiments')
+  launch(@Caller() a: Actor, @Body() body: unknown, @Headers('idempotency-key') token: string) {
+    return this.evaluations.launch(a, body, token);
+  }
+  @Access(...permissions.experiments)
+  @Get('experiments')
+  experiments(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
+    return this.evaluations.experiments(a, limit, offset);
+  }
+  @Access(...permissions.experiment)
+  @Get('experiments/:id')
+  experiment(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.experiment(a, id);
+  }
+  @Access(...permissions.cancel)
+  @Post('experiments/:id/cancel')
+  @HttpCode(200)
+  cancel(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.cancel(a, id);
+  }
+  @Access(...permissions.retry)
+  @Post('experiments/:id/retry')
+  @HttpCode(200)
+  retry(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.retry(a, id);
+  }
+  @Access(...permissions.input)
+  @Get('experiments/:id/runs/:run/input')
+  input(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
+    return this.evaluations.input(a, id, run);
+  }
+  @Access(...permissions.submit)
+  @Input('submit', 'turn')
+  @Post('experiments/:id/runs/:run/turns')
+  submit(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Body() body: unknown,
+  ) {
+    return this.evaluations.submit(a, id, run, body);
+  }
+  @Access(...permissions.output)
+  @Get('experiments/:id/runs/:run/turns/:turnId/output')
+  output(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Param('turnId') turnId: string,
+  ) {
+    return this.evaluations.output(a, id, run, turnId);
+  }
+  @Access(...permissions.claim)
+  @Input('claim')
+  @Post('experiments/:id/leases')
+  claim(@Caller() a: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.evaluations.claim(a, id, body);
+  }
+  @Access(...permissions.renew)
+  @LeaseHeader()
+  @Post('experiments/:id/leases/renew')
+  @HttpCode(200)
+  renew(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.renew(a, id);
+  }
+  @Access(...permissions.release)
+  @LeaseHeader()
+  @Post('experiments/:id/leases/release')
+  @HttpCode(200)
+  release(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.release(a, id);
+  }
+  @Access(...permissions.next)
+  @LeaseHeader()
+  @Get('experiments/:id/events/next')
+  next(@Caller() a: Actor, @Param('id') id: string, @Query('wait') wait = '0') {
+    return this.evaluations.next(a, id, wait);
+  }
+  @Access(...permissions.context)
+  @LeaseHeader()
+  @Get('experiments/:id/runs/:run/context')
+  context(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
+    return this.evaluations.context(a, id, run);
+  }
+  @Access(...permissions.evidence)
+  @Input('evidence')
+  @LeaseHeader()
+  @Post('experiments/:id/runs/:run/evidence')
+  @HttpCode(200)
+  evidence(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Body() body: unknown,
+  ) {
+    return this.evaluations.evidence(a, id, run, body);
+  }
+  @Access(...permissions.respond)
+  @Input('respond', 'response')
+  @LeaseHeader()
+  @Post('experiments/:id/events/:event/responses')
+  @HttpCode(200)
+  respond(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('event') event: string,
+    @Body() body: unknown,
+  ) {
+    return this.evaluations.respond(a, id, event, body);
+  }
+  @Access(...permissions.results)
+  @Get('experiments/:id/results')
+  results(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.results(a, id);
+  }
+  @Access(...permissions.revise)
+  @Input('revise')
+  @LeaseHeader(false)
+  @Put('experiments/:id/results/:scope')
+  revise(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('scope') scope: string,
+    @Body() body: unknown,
+  ) {
+    return this.evaluations.revise(a, id, scope, body);
+  }
+}

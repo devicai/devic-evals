@@ -1,0 +1,250 @@
+import type { Criterion, DatasetInput, Json } from '../api';
+
+/** The service rejects bigger requests. */
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_RUNS = 500;
+const MAX_NAME = 256;
+
+/** A value that people write either as plain text or as JSON. */
+export interface ValueDraft {
+  format: 'text' | 'json';
+  text: string;
+}
+
+export interface DatasetDraft {
+  name: string;
+  cases: {
+    id: string;
+    input: ValueDraft;
+    plan: ValueDraft;
+    referenceIds: string[];
+  }[];
+  references: {
+    id: string;
+    steps: { tool: string; args: ValueDraft; output: ValueDraft }[];
+  }[];
+}
+
+export const isObject = (value: unknown): value is Json =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isName = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.trim().length > 0 &&
+  value.length <= MAX_NAME;
+
+const repeated = (values: unknown[]) =>
+  values.find((value, index) => values.indexOf(value) !== index);
+
+export const bodySize = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** Why a value cannot be sent, or undefined when it is right. */
+export function valueProblem(draft?: ValueDraft): string | undefined {
+  if (!draft?.text?.trim()) return 'Enter a value';
+  if (draft.format === 'text') return undefined;
+  try {
+    JSON.parse(draft.text);
+    return undefined;
+  } catch (error) {
+    return `This is not valid JSON: ${(error as Error).message}`;
+  }
+}
+
+export const readValue = ({ format, text }: ValueDraft): unknown =>
+  format === 'json' ? JSON.parse(text) : text;
+
+const writeValue = (value: unknown): ValueDraft =>
+  // An empty text would look like a missing value, so it stays as JSON.
+  typeof value === 'string' && value.trim()
+    ? { format: 'text', text: value }
+    : { format: 'json', text: JSON.stringify(value, null, 2) };
+
+export const toDataset = (draft: DatasetDraft): DatasetInput => ({
+  name: draft.name,
+  cases: draft.cases.map((item) => ({
+    id: item.id,
+    input: readValue(item.input),
+    plan: readValue(item.plan),
+    referenceIds: item.referenceIds ?? [],
+  })),
+  references: (draft.references ?? []).map((reference) => ({
+    id: reference.id,
+    steps: (reference.steps ?? []).map((step) => ({
+      tool: step.tool,
+      args: readValue(step.args),
+      output: readValue(step.output),
+    })),
+  })),
+});
+
+export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
+  name: dataset.name,
+  cases: dataset.cases.map((item) => ({
+    id: item.id,
+    input: writeValue(item.input),
+    plan: writeValue(item.plan),
+    referenceIds: item.referenceIds,
+  })),
+  references: dataset.references.map((reference) => ({
+    id: reference.id,
+    steps: reference.steps.map((step) => ({
+      tool: step.tool,
+      args: writeValue(step.args),
+      output: writeValue(step.output),
+    })),
+  })),
+});
+
+const unknownFields = (value: Json, allowed: string[]) =>
+  Object.keys(value).filter((key) => !allowed.includes(key));
+
+/** Problems of a dataset written as JSON. The service has the last word. */
+export function datasetProblems(value: unknown): string[] {
+  if (!isObject(value)) return ['The dataset must be a JSON object.'];
+  const problems: string[] = [];
+  const check = (item: Json, where: string, allowed: string[]) => {
+    const extra = unknownFields(item, allowed);
+    if (extra.length) {
+      problems.push(`${where} has unknown fields: ${extra.join(', ')}.`);
+    }
+    for (const key of allowed) {
+      if (!(key in item)) problems.push(`${where} needs "${key}".`);
+    }
+  };
+  check(value, 'The dataset', ['name', 'cases', 'references']);
+  if ('name' in value && !isName(value.name)) {
+    problems.push(`"name" must be a text of 1 to ${MAX_NAME} characters.`);
+  }
+
+  const references = Array.isArray(value.references) ? value.references : [];
+  if ('references' in value && !Array.isArray(value.references)) {
+    problems.push('"references" must be a list. It can be empty.');
+  }
+  references.forEach((reference: unknown, index) => {
+    const where = `Reference ${index + 1}`;
+    if (!isObject(reference)) return problems.push(`${where} must be an object.`);
+    check(reference, where, ['id', 'steps']);
+    if ('id' in reference && !isName(reference.id)) {
+      problems.push(`${where} needs an ID of 1 to ${MAX_NAME} characters.`);
+    }
+    if (!('steps' in reference)) return undefined;
+    if (!Array.isArray(reference.steps)) {
+      return problems.push(`${where} needs a list of steps.`);
+    }
+    reference.steps.forEach((step: unknown, position) => {
+      const place = `${where}, step ${position + 1}`;
+      if (!isObject(step)) return problems.push(`${place} must be an object.`);
+      check(step, place, ['tool', 'args', 'output']);
+      if ('tool' in step && !isName(step.tool)) {
+        problems.push(`${place} needs a tool name.`);
+      }
+      return undefined;
+    });
+    return undefined;
+  });
+
+  const referenceIds = references.filter(isObject).map(({ id }) => id);
+  const twice = repeated(referenceIds);
+  if (twice !== undefined) problems.push(`Reference ID "${twice}" is repeated.`);
+
+  if ('cases' in value) {
+    if (!Array.isArray(value.cases) || !value.cases.length) {
+      problems.push('"cases" must be a list with at least one case.');
+    } else {
+      value.cases.forEach((item: unknown, index) => {
+        const where = `Case ${index + 1}`;
+        if (!isObject(item)) return problems.push(`${where} must be an object.`);
+        check(item, where, ['id', 'input', 'plan', 'referenceIds']);
+        if ('id' in item && !isName(item.id)) {
+          problems.push(`${where} needs an ID of 1 to ${MAX_NAME} characters.`);
+        }
+        if (!('referenceIds' in item)) return undefined;
+        if (!Array.isArray(item.referenceIds)) {
+          return problems.push(`${where} needs a list in "referenceIds".`);
+        }
+        const missing = item.referenceIds.filter(
+          (id) => !referenceIds.includes(id),
+        );
+        if (missing.length) {
+          problems.push(`${where} uses unknown references: ${missing.join(', ')}.`);
+        }
+        if (repeated(item.referenceIds) !== undefined) {
+          problems.push(`${where} repeats a reference.`);
+        }
+        return undefined;
+      });
+      const copy = repeated(value.cases.filter(isObject).map(({ id }) => id));
+      if (copy !== undefined) problems.push(`Case ID "${copy}" is repeated.`);
+    }
+  }
+  if (bodySize(value) > MAX_BODY_BYTES) {
+    problems.push('The dataset is larger than 2 MiB. Split it.');
+  }
+  return problems;
+}
+
+/** Why a JSON Schema cannot describe a result, or undefined when it looks right. */
+export function schemaProblem(text?: string): string | undefined {
+  let schema: unknown;
+  try {
+    schema = JSON.parse(text ?? '');
+  } catch (error) {
+    return `This is not valid JSON: ${(error as Error).message}`;
+  }
+  if (!isObject(schema) || schema.type !== 'object') {
+    return 'The schema must be an object with "type": "object"';
+  }
+  return '$async' in schema ? 'Asynchronous schemas are not supported' : undefined;
+}
+
+/** JSON Pointers of the yes/no fields of a schema, to measure them in criteria. */
+export function booleanPaths(text?: string): string[] {
+  const visit = (schema: unknown, path: string): string[] => {
+    if (!isObject(schema)) return [];
+    if (schema.type === 'boolean') return [path];
+    return isObject(schema.properties)
+      ? Object.entries(schema.properties).flatMap(([key, child]) =>
+          visit(
+            child,
+            `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+          ),
+        )
+      : [];
+  };
+  try {
+    return visit(JSON.parse(text ?? ''), '').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** The service takes the first model as the baseline. */
+export const orderModels = (models: string[], baseline?: string) =>
+  baseline && models.includes(baseline)
+    ? [baseline, ...models.filter((model) => model !== baseline)]
+    : models;
+
+export const comparesModels = (metric?: string) =>
+  metric === 'regressions' || metric === 'savingsPct';
+
+/** Drops the fields that the form leaves empty, which the service would reject. */
+export function toCriterion(draft: Criterion): Criterion {
+  const { name, metric, op, value, severity, model, caseId, path } = draft;
+  return {
+    name,
+    metric,
+    op,
+    value,
+    ...(severity === 'warn' ? { severity } : {}),
+    ...(model ? { model } : {}),
+    ...(caseId ? { caseId } : {}),
+    ...(metric === 'resultRate' ? { path } : {}),
+  };
+}
+
+/** Works also over plain HTTP, where crypto.randomUUID does not exist. */
+export const newToken = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');

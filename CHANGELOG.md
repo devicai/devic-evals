@@ -1,19 +1,9 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## Unreleased
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Added
-- Initial template structure
-- Entity extension system (config-driven dynamic schema properties)
-- Extension scope interceptor (automatic header-to-query scoping)
-- Base repository with automatic scope application
-- Health check endpoints (`/health`, `/health/ready`)
-- Config loader with environment variable interpolation
-- Docker and Docker Compose setup
-- CI/CD GitHub Actions workflows
-- Standalone and multi-tenant examples
+- Added dataset snapshots, paired experiments and per-run simulation sessions.
+- Added internal model supervision and external supervision through HTTP, CLI and an agent skill.
+- Added versioned results, model comparison criteria, usage reports and an experiment viewer.
+- Added authoring forms, scoped MCP profiles, a Streamable HTTP server and a containerized frontend.
+- Added a two-client configuration, key-bound scopes and explicit trusted adapter support for `x-client-uid`.

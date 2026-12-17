@@ -1,13 +1,13 @@
 import { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
-  faBook,
-  faFileLines,
-  faMagnifyingGlass,
-  faFolder,
+  faDatabase,
+  faFlask,
+  faPlug,
+  faVials,
 } from '@fortawesome/free-solid-svg-icons';
 
 /**
- * Module configuration — edit this file to customize your module.
+ * Module configuration.
  *
  * Every Devic OS module must follow this convention:
  *   - ONE top-level menu section (the module itself)
@@ -42,32 +42,23 @@ export interface ModuleConfig {
   sections: ModuleSubSection[];
 }
 
-/**
- * Default module configuration — REPLACE with your module's details.
- * Example below corresponds to a "Knowledge" module.
- */
 export const MODULE_CONFIG: ModuleConfig = {
-  name: 'Knowledge',
-  icon: faBook,
-  basePath: '/documents',
+  name: 'Evals',
+  icon: faFlask,
+  basePath: '/experiments',
   sections: [
     {
-      key: 'documents',
-      label: 'Documents',
-      icon: faFileLines,
-      path: '/documents',
+      key: 'experiments',
+      label: 'Experiments',
+      icon: faVials,
+      path: '/experiments',
     },
     {
-      key: 'folders',
-      label: 'Folders',
-      icon: faFolder,
-      path: '/folders',
+      key: 'datasets',
+      label: 'Datasets',
+      icon: faDatabase,
+      path: '/datasets',
     },
-    {
-      key: 'search',
-      label: 'Search',
-      icon: faMagnifyingGlass,
-      path: '/search',
-    },
+    { key: 'mcp', label: 'MCP', icon: faPlug, path: '/mcp' },
   ],
 };

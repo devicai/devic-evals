@@ -1,6 +1,98 @@
-# Frontend — Devic Module Design System
+# Devic Evals frontend
 
-This is the **official frontend scaffold** for Devic open-source modules. It replicates the look, feel, and conventions of the main Devic frontend so all modules share a consistent user experience.
+Manage model evaluations from the browser. Authors create datasets and experiments,
+cancel experiments and manage MCP profiles. Readers see cases, conversations,
+metrics and every version of each result. It talks to the service described in
+[`../API.md`](../API.md) and does not need Devic.
+
+## Run it
+
+Use Node 24 and yarn.
+
+```bash
+cd frontend
+yarn install
+yarn dev        # http://127.0.0.1:5173
+```
+
+To try it without a backend, run `yarn mock` in another terminal. It serves
+synthetic data on port 3100 and forgets changes when it stops. `MOCK_AUTH=1 yarn mock`
+asks for a key: `synthetic-author-key` or `synthetic-reader-key`.
+
+| Variable | Use |
+|----------|-----|
+| `EVALS_API_URL` | Evaluation service. Default `http://127.0.0.1:3100/api/v1` |
+| `EVALS_API_KEY` | Optional. The local proxy adds it and only allows reading |
+| `EVALS_EXTENSION_HEADERS` | Optional JSON object with extra headers for the local proxy |
+
+`yarn dev` and `yarn preview` read these variables. Do not rename them to `VITE_*`:
+Vite would write the key into the public bundle.
+
+## API keys
+
+There are three ways to connect:
+
+- **The service has no authentication.** Nothing to set up. Use it only on your machine.
+- **Each person uses their own key.** Leave `EVALS_API_KEY` empty and enter the key in
+  Settings. It stays in the `sessionStorage` of that tab until it is closed or the
+  person logs out. This is the way to make changes.
+- **The proxy adds a key.** Set `EVALS_API_KEY`. Everyone who opens the page shares
+  that key, so the proxy rejects every method except GET and the page hides its
+  write actions. MCP needs POST, so it does not work through this proxy.
+
+The page asks `GET /session` for the roles and the scope of the key. It hides the
+actions that need the `author` role, and the service checks them again. There is no
+tenant selector: the scope comes from the key, or from a trusted proxy that sends
+`x-client-uid`.
+
+## Host the build
+
+`yarn build` writes static files to `dist/`. The page calls `/api/v1` on its own
+origin, so the server that hosts it has to:
+
+1. Return `index.html` for paths that are not files.
+2. Proxy `/api/v1/*` to the evaluation service, with all its methods and the
+   `x-api-key` header of the browser. Allow bodies of 2 MiB.
+3. Use HTTPS outside your machine.
+
+If that server adds a key of its own, authenticate people first: anyone who can open
+the page has the access of that key. To share a key only for reading, also reject
+every method except GET and answer with the header `x-evals-read-only: true`.
+
+## Checks
+
+```bash
+yarn typecheck
+yarn lint
+yarn test
+yarn build
+```
+
+## Structure
+
+- `src/api.ts`: types and requests of the protocol.
+- `src/context/SessionContext.tsx`: key of the tab, roles and scope.
+- `src/hooks/useResource.ts`: loading, refresh and errors. Open experiments refresh every 5 seconds.
+- `src/lib/`: form drafts and their checks, totals, version differences and formats, without React.
+- `src/components/forms/`, `src/components/mcp/`, `src/components/evaluation/` and `src/pages/`: the interface.
+- `mock/server.mjs`: synthetic service.
+
+Creating an experiment sends an `Idempotency-Key`. Sending the same form again after
+a network error opens the same experiment instead of creating another one. Datasets
+have no such key, so after an uncertain error the page asks to look at the list.
+
+Pass rate, cost, tokens and latency by model come from the `balance` of the
+service. The frontend only adds up the usage of a single run.
+
+`@ant-design/v5-patch-for-react-19` is needed for Ant Design 5 to work with React 19.
+
+The rest of this document is the design system shared by all Devic modules.
+
+---
+
+# Devic module design system
+
+This frontend follows the **official scaffold** for Devic open-source modules. It replicates the look, feel, and conventions of the main Devic frontend so all modules share a consistent user experience.
 
 ---
 
@@ -17,18 +109,6 @@ This is the **official frontend scaffold** for Devic open-source modules. It rep
 | Font | Geist (fallback: Inter, system-ui) | 1.7+ |
 
 **Do not** switch to Tailwind, styled-components, or other component libraries. Consistency across modules matters more than individual preferences.
-
----
-
-## Getting Started
-
-```bash
-cd frontend
-yarn install
-yarn dev    # starts dev server on http://localhost:5173
-```
-
-The frontend expects the module backend to be running on `http://localhost:3100`.
 
 ---
 
@@ -288,36 +368,6 @@ Reserve `level={1-3}` for external landing pages if any. In-app views use `level
 
 ---
 
-## File Structure
-
-```
-frontend/
-├── src/
-│   ├── main.tsx                      # Entry point
-│   ├── App.tsx                       # ConfigProvider + routes
-│   ├── index.css                     # Global styles, font, scrollbar
-│   ├── styles/
-│   │   └── dark-theme.css            # Ant Design dark overrides
-│   ├── components/
-│   │   └── Layout/
-│   │       ├── AppLayout.tsx         # Sidebar + content layout
-│   │       └── Sidebar/
-│   │           └── Sidebar.tsx       # Navigation sidebar
-│   ├── pages/
-│   │   ├── HomePage.tsx              # Example page
-│   │   └── SettingsPage.tsx          # Example form page
-│   ├── context/                      # React Context providers
-│   └── hooks/                        # Custom hooks
-├── index.html
-├── package.json
-├── vite.config.ts
-├── tsconfig.json
-├── tsconfig.app.json
-└── tsconfig.node.json
-```
-
----
-
 ## State Management
 
 **Use React Context API**. No Redux, no Zustand, no MobX. This matches the Devic frontend convention and keeps the bar low for contributors.
@@ -350,25 +400,6 @@ export function useModule() {
   return ctx;
 }
 ```
-
----
-
-## Integration with the Module Backend
-
-The frontend calls the module's own backend API (the one scaffolded in `src/` at the repo root). Use the `x-*` headers defined in the backend's `config.yml` extensions when multi-tenancy is configured.
-
-```tsx
-// Example fetch with extension headers
-const response = await fetch(`${API_URL}/documents`, {
-  headers: {
-    'Authorization': `Bearer ${apiKey}`,
-    'x-client-uid': clientUid,
-    'x-project-id': projectId,
-  },
-});
-```
-
-For modules integrated into Devic, these headers are added automatically by the SuntropyAI wrapper. For standalone use, the frontend must provide them itself or omit them if extensions are not configured.
 
 ---
 

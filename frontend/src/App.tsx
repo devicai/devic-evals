@@ -1,7 +1,16 @@
-import { ConfigProvider, theme } from 'antd';
-import { Routes, Route } from 'react-router';
+import { App as AntApp, ConfigProvider, theme } from 'antd';
+import { Navigate, Routes, Route } from 'react-router';
 import AppLayout from './components/Layout/AppLayout';
-import HomePage from './pages/HomePage';
+import { SessionProvider } from './context/SessionContext';
+import DatasetPage from './pages/DatasetPage';
+import DatasetsPage from './pages/DatasetsPage';
+import ExperimentLayout from './pages/ExperimentLayout';
+import ExperimentPage from './pages/ExperimentPage';
+import ExperimentsPage from './pages/ExperimentsPage';
+import McpPage from './pages/McpPage';
+import NewDatasetPage from './pages/NewDatasetPage';
+import NewExperimentPage from './pages/NewExperimentPage';
+import RunPage from './pages/RunPage';
 import SettingsPage from './pages/SettingsPage';
 
 /**
@@ -48,12 +57,27 @@ function App() {
           } as React.CSSProperties
         }
       >
-        <Routes>
-          <Route element={<AppLayout />}>
-            <Route index element={<HomePage />} />
-            <Route path="settings" element={<SettingsPage />} />
-          </Route>
-        </Routes>
+        <AntApp style={{ height: '100%' }}>
+          <SessionProvider>
+            <Routes>
+              <Route element={<AppLayout />}>
+                <Route index element={<Navigate to="/experiments" replace />} />
+                <Route path="experiments" element={<ExperimentsPage />} />
+                <Route path="experiments/new" element={<NewExperimentPage />} />
+                <Route path="experiments/:experimentId" element={<ExperimentLayout />}>
+                  <Route index element={<ExperimentPage />} />
+                  <Route path="runs/:runId" element={<RunPage />} />
+                </Route>
+                <Route path="datasets" element={<DatasetsPage />} />
+                <Route path="datasets/new" element={<NewDatasetPage />} />
+                <Route path="datasets/:datasetId" element={<DatasetPage />} />
+                <Route path="mcp" element={<McpPage />} />
+                <Route path="settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/experiments" replace />} />
+              </Route>
+            </Routes>
+          </SessionProvider>
+        </AntApp>
       </div>
     </ConfigProvider>
   );

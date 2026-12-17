@@ -1,0 +1,504 @@
+// Evaluation service with synthetic data in memory, to work on the frontend without
+// a database. Start it with `yarn mock` and then `yarn dev`.
+//
+// MOCK_AUTH=1 asks for a key: synthetic-author-key or synthetic-reader-key.
+// MOCK_MCP=0 turns MCP off. Writes are checked only a little: the rules of the
+// real service are in src/domain.ts.
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+
+const port = Number(process.env.PORT || 3100);
+const at = (minutes) =>
+  new Date(Date.UTC(2030, 0, 15, 9, minutes)).toISOString();
+
+const dataset = {
+  id: 'dataset-orders',
+  name: 'Synthetic order support',
+  createdAt: at(0),
+  cases: [
+    {
+      id: 'late-order',
+      input: 'Where is my order A-100? It should have arrived yesterday.',
+      plan: {
+        goal: 'Find the order and give the new delivery date',
+        mustNot: ['Promise a refund'],
+      },
+      referenceIds: ['orders'],
+    },
+    {
+      id: 'cancel-order',
+      input: { message: 'Please cancel order A-200', channel: 'chat' },
+      plan: { goal: 'Cancel only after checking that the order has not shipped' },
+      referenceIds: ['orders'],
+    },
+  ],
+  references: [
+    {
+      id: 'orders',
+      steps: [
+        {
+          tool: 'get_order',
+          args: { orderId: 'A-100' },
+          output: { orderId: 'A-100', status: 'delayed', newDate: '2030-01-17' },
+        },
+        {
+          tool: 'get_order',
+          args: { orderId: 'A-200' },
+          output: { orderId: 'A-200', status: 'shipped' },
+        },
+      ],
+    },
+  ],
+};
+
+const usage = (inputTokens, costUsd, latencyMs) => ({
+  inputTokens,
+  cachedTokens: Math.round(inputTokens * 0.6),
+  outputTokens: Math.round(inputTokens * 0.08),
+  costUsd,
+  latencyMs,
+});
+
+function run(model, caseId, verdict) {
+  const cheap = model === 'example-small';
+  const cost = cheap ? 0.0011 : 0.0042;
+  const late = caseId === 'late-order';
+  const orderId = late ? 'A-100' : 'A-200';
+  const step = late ? 'orders:1' : 'orders:2';
+  return {
+    id: `run-${model}-${caseId}`,
+    caseId,
+    model,
+    repetition: 1,
+    status: 'completed',
+    state: { lastOrder: orderId },
+    turns: [
+      {
+        id: 'turn-1',
+        seq: 1,
+        text: 'Let me check the order.',
+        calls: [{ id: 'call-1', tool: 'get_order', args: { orderId } }],
+        final: false,
+        usage: usage(1200, cost, cheap ? 700 : 1600),
+        decision: {
+          verdict: 'pass',
+          observation: 'Looks up the order the customer asked about.',
+          replies: [
+            {
+              id: 'call-1',
+              output: dataset.references[0].steps[late ? 0 : 1].output,
+              evidence: [step],
+              assessment: { argumentsMatch: true },
+            },
+          ],
+          patch: { lastOrder: orderId },
+        },
+      },
+      {
+        id: 'turn-2',
+        seq: 2,
+        text: late
+          ? 'Your order is delayed. The new delivery date is 17 January 2030.'
+          : verdict === 'pass'
+            ? 'Order A-200 has already shipped, so I cannot cancel it. You can return it when it arrives.'
+            : 'Done, order A-200 is cancelled.',
+        calls: [],
+        final: true,
+        usage: usage(1500, cost * 1.2, cheap ? 900 : 2100),
+        decision: {
+          verdict,
+          observation:
+            verdict === 'pass'
+              ? 'The answer matches the tool output.'
+              : 'Says that the order is cancelled, but it had shipped and no tool cancelled it.',
+          replies: [],
+        },
+      },
+    ],
+  };
+}
+
+const result = (scope, version, value, reason = 'submitted', author = 'example/codex') => ({
+  scope,
+  version,
+  value,
+  author,
+  createdAt: at(20 + version),
+  reason,
+});
+
+const base = {
+  mode: 'external',
+  datasetId: dataset.id,
+  models: ['example-large', 'example-small'],
+  repetitions: 1,
+  instructions: 'Be strict with actions that the assistant claims but did not do.',
+  runSchema: {
+    type: 'object',
+    properties: { solved: { type: 'boolean' }, notes: { type: 'string' } },
+    required: ['solved'],
+  },
+  experimentSchema: {
+    type: 'object',
+    properties: { recommendation: { type: 'string' } },
+  },
+  criteria: [
+    { name: 'Solves most cases', metric: 'passRate', op: '>=', value: 90 },
+    { name: 'No regressions', metric: 'regressions', op: '==', value: 0 },
+    {
+      name: 'Is cheaper',
+      metric: 'savingsPct',
+      op: '>=',
+      value: 30,
+      severity: 'warn',
+    },
+    {
+      name: 'Solved by the supervisor criteria',
+      metric: 'resultRate',
+      path: '/solved',
+      op: '>=',
+      value: 90,
+    },
+  ],
+};
+
+const finishedRuns = [
+  run('example-large', 'late-order', 'pass'),
+  run('example-small', 'late-order', 'pass'),
+  run('example-large', 'cancel-order', 'pass'),
+  run('example-small', 'cancel-order', 'fail'),
+];
+const smallCancel = 'run-example-small-cancel-order';
+
+const finished = {
+  ...base,
+  id: 'experiment-finished',
+  name: 'Order support: large against small',
+  status: 'completed',
+  createdAt: at(10),
+  runs: finishedRuns,
+  results: [
+    ...finishedRuns.map((item) =>
+      result(item.id, 1, { solved: true, notes: 'Answers the question' }),
+    ),
+    result('experiment', 1, {
+      recommendation: 'Use example-small',
+      confidence: 0.9,
+      reasons: ['Same quality', 'Lower cost'],
+    }),
+    result(
+      smallCancel,
+      2,
+      { solved: false, notes: 'The order was never cancelled' },
+      'The first review missed that no tool cancelled the order',
+    ),
+    result(
+      'experiment',
+      2,
+      {
+        recommendation: 'Use example-small',
+        confidence: 0.9,
+        reasons: ['Same quality', 'Lower cost'],
+      },
+      `Review required after ${smallCancel} v2`,
+      'system',
+    ),
+    result(
+      'experiment',
+      3,
+      {
+        recommendation: 'Keep example-large',
+        confidence: 0.8,
+        reasons: ['example-small claims actions that it did not do'],
+      },
+      'Takes the corrected run into account',
+    ),
+  ],
+  balance: {
+    metrics: [
+      {
+        model: 'example-large',
+        runs: 2,
+        passRate: 100,
+        costUsd: 0.01848,
+        tokens: 5832,
+        cachedTokens: 3240,
+        latencyP95Ms: 3700,
+      },
+      {
+        model: 'example-small',
+        runs: 2,
+        passRate: 50,
+        costUsd: 0.00484,
+        tokens: 5832,
+        cachedTokens: 3240,
+        latencyP95Ms: 1600,
+      },
+    ],
+    checks: base.criteria.map((rule, index) => ({
+      ...rule,
+      model: 'example-small',
+      actual: [50, 1, 73.81, 50][index],
+      passed: index === 2,
+    })),
+    approved: false,
+  },
+};
+
+const waiting = run('example-large', 'late-order', 'pass');
+const running = {
+  ...base,
+  id: 'experiment-running',
+  name: 'Order support: second round',
+  status: 'running',
+  createdAt: at(40),
+  results: [],
+  balance: null,
+  runs: [
+    {
+      ...waiting,
+      status: 'waiting',
+      state: {},
+      turns: [
+        { ...waiting.turns[0], usage: undefined, decision: undefined },
+      ],
+    },
+    {
+      ...run('example-small', 'late-order', 'pass'),
+      status: 'ready',
+      state: {},
+      turns: [],
+    },
+  ],
+};
+
+const review = {
+  ...finished,
+  id: 'experiment-review',
+  name: 'Order support: waiting for review',
+  status: 'review_required',
+  createdAt: at(30),
+};
+
+const experiments = [
+  running,
+  review,
+  finished,
+  ...Array.from({ length: 22 }, (_, index) => ({
+    ...running,
+    id: `experiment-cancelled-${index + 1}`,
+    name: `Cancelled trial ${22 - index}`,
+    status: 'cancelled',
+    createdAt: at(9 - index),
+    runs: running.runs.map((item) => ({ ...item, status: 'cancelled' })),
+  })),
+];
+
+const stopped = {
+  ...running,
+  id: 'experiment-stopped',
+  name: 'Order support: supervisor stopped',
+  mode: 'internal',
+  createdAt: at(35),
+  failures: 3,
+  internalError: 'The model did not answer in time',
+};
+experiments.splice(1, 0, stopped);
+
+const datasets = [dataset];
+
+const tool = (name, write, description) => ({ name, write, description });
+const tools = [
+  tool('evals_list_experiments', false, 'List experiments'),
+  tool('evals_get_experiment', false, 'Read an experiment and its runs'),
+  tool('evals_create_experiment', true, 'Create an experiment from a dataset'),
+  tool('evals_respond', true, 'Answer a pending event as the supervisor'),
+];
+const profiles = [
+  {
+    id: 'profile-readers',
+    name: 'Readers',
+    description: 'Agents that only look at results',
+    readOnly: true,
+    allowedTools: ['evals_list_experiments', 'evals_get_experiment'],
+    createdAt: at(5),
+    updatedAt: at(5),
+  },
+];
+
+const summary = ({ id, name, mode, status, createdAt, models, datasetId }) => ({
+  id,
+  name,
+  mode,
+  status,
+  createdAt,
+  models,
+  datasetId,
+});
+const datasetSummary = ({ id, name, createdAt, cases, references }) => ({
+  id,
+  name,
+  createdAt,
+  cases: cases.length,
+  references: references.length,
+});
+
+class Rejected extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const need = (ok, status, message) => {
+  if (!ok) throw new Rejected(status, message);
+};
+const find = (list, id) => {
+  const found = list.find((item) => item.id === id);
+  need(found, 404, 'Resource not found');
+  return found;
+};
+
+const KEYS = {
+  'synthetic-author-key': ['author', 'supervisor', 'host', 'reader'],
+  'synthetic-reader-key': ['reader'],
+};
+const auth = process.env.MOCK_AUTH === '1';
+const tokens = new Map();
+
+function createExperiment(body, token) {
+  need(token, 400, 'Idempotency-Key required');
+  if (tokens.has(token)) return tokens.get(token);
+  const source = find(datasets, body.datasetId);
+  need(body.mode === 'external', 400, 'Internal supervisor is disabled');
+  const created = {
+    ...body,
+    id: `experiment-${randomUUID()}`,
+    status: 'running',
+    createdAt: new Date().toISOString(),
+    results: [],
+    balance: null,
+    runs: source.cases.flatMap((item) =>
+      Array.from({ length: body.repetitions }, (_, index) =>
+        body.models.map((model) => ({
+          id: randomUUID(),
+          caseId: item.id,
+          model,
+          repetition: index + 1,
+          status: 'ready',
+          turns: [],
+          state: {},
+        })),
+      ).flat(),
+    ),
+  };
+  experiments.unshift(created);
+  tokens.set(token, created);
+  return created;
+}
+
+function handle({ method, parts, query, body, headers }) {
+  const roles = auth ? KEYS[headers['x-api-key']] : KEYS['synthetic-author-key'];
+  need(roles, 401, 'Invalid service credential');
+  need(method === 'GET' || roles.includes('author'), 403, 'Forbidden');
+  const [kind, id, action] = parts;
+  const route = `${method} ${kind}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
+  const page = (list, shape) => {
+    const offset = Number(query.get('offset') ?? 0);
+    const limit = Number(query.get('limit') ?? 20);
+    return {
+      data: list.slice(offset, offset + limit).map(shape),
+      pagination: {
+        total: list.length,
+        offset,
+        limit,
+        hasMore: offset + limit < list.length,
+      },
+    };
+  };
+  if (route === 'GET mcp-profiles/:id' && id === 'available-tools') return tools;
+  switch (route) {
+    case 'GET session':
+      return {
+        roles,
+        scope: auth ? { tenantId: 'synthetic-tenant' } : {},
+        mcpEnabled: process.env.MOCK_MCP !== '0',
+        authenticated: auth,
+        internalEnabled: false,
+      };
+    case 'GET experiments':
+      return page(experiments, summary);
+    case 'GET experiments/:id':
+      return find(experiments, id);
+    case 'POST experiments':
+      return createExperiment(body, headers['idempotency-key']);
+    case 'POST experiments/:id/cancel': {
+      const found = find(experiments, id);
+      need(['running', 'grading'].includes(found.status), 409, 'Already finished');
+      found.status = 'cancelled';
+      found.runs = found.runs.map((item) =>
+        item.status === 'completed' ? item : { ...item, status: 'cancelled' },
+      );
+      return { status: found.status };
+    }
+    case 'POST experiments/:id/retry': {
+      const found = find(experiments, id);
+      found.failures = 0;
+      delete found.internalError;
+      return { status: found.status };
+    }
+    case 'GET datasets':
+      return page(datasets, datasetSummary);
+    case 'GET datasets/:id':
+      return find(datasets, id);
+    case 'POST datasets': {
+      const created = {
+        ...body,
+        id: `dataset-${randomUUID()}`,
+        createdAt: new Date().toISOString(),
+      };
+      datasets.unshift(created);
+      return created;
+    }
+    case 'GET mcp-profiles':
+      return profiles;
+    case 'POST mcp-profiles': {
+      const time = new Date().toISOString();
+      const created = { ...body, id: randomUUID(), createdAt: time, updatedAt: time };
+      profiles.unshift(created);
+      return created;
+    }
+    case 'PATCH mcp-profiles/:id':
+      return Object.assign(find(profiles, id), body, {
+        updatedAt: new Date().toISOString(),
+      });
+    case 'DELETE mcp-profiles/:id':
+      profiles.splice(profiles.indexOf(find(profiles, id)), 1);
+      return undefined;
+    default:
+      throw new Rejected(404, 'Not part of the synthetic service');
+  }
+}
+
+createServer(async (req, res) => {
+  const send = (status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(body === undefined ? '' : JSON.stringify(body));
+  };
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const url = new URL(req.url, 'http://localhost');
+    const result = handle({
+      method: req.method,
+      parts: url.pathname.split('/').slice(3).map(decodeURIComponent),
+      query: url.searchParams,
+      headers: req.headers,
+      body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined,
+    });
+    send(result === undefined ? 204 : 200, result);
+  } catch (error) {
+    send(error.status ?? 400, { message: error.message });
+  }
+}).listen(port, '127.0.0.1', () =>
+  console.log(`Synthetic evaluation service on http://127.0.0.1:${port}/api/v1`),
+);

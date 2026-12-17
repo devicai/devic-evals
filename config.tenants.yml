@@ -1,0 +1,32 @@
+# Two independent clients on the same MongoDB database.
+# Use unique credentials and non-empty, distinct client IDs.
+server:
+  host: 0.0.0.0
+  port: 3100
+  basePath: /api/v1
+database:
+  provider: mongodb
+  uri: ${DATABASE_URI}
+extensions:
+  properties:
+    - name: clientUID
+      type: string
+      required: true
+      index: true
+      entities: "*"
+      source: header
+      headerName: x-client-uid
+auth:
+  enabled: true
+  strategy: api-key
+  apiKeys:
+    - name: first
+      key: ${MODULE_API_KEY}
+      roles: [author, host, supervisor, reader]
+      scope: { clientUID: "${CLIENT_UID}" }
+    - name: second
+      key: ${SECOND_API_KEY}
+      roles: [author, host, supervisor, reader]
+      scope: { clientUID: "${SECOND_CLIENT_UID}" }
+mcp:
+  enabled: true

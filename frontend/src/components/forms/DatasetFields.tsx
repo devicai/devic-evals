@@ -1,0 +1,178 @@
+import { Button, Card, Form, Input, Select, type FormInstance } from 'antd';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faPlus } from '@fortawesome/free-solid-svg-icons';
+import type { DatasetDraft } from '../../lib/drafts';
+import { ItemCard, nameRules } from './shared';
+import { ValueInput, valueRule } from './ValueInput';
+
+const idRules = [
+  { required: true, whitespace: true, message: 'Enter an ID' },
+  { max: 256, message: 'Use 256 characters or fewer' },
+];
+const text = { format: 'text' as const, text: '' };
+const json = { format: 'json' as const, text: '' };
+export const EMPTY_CASE = { id: '', input: text, plan: text, referenceIds: [] };
+const EMPTY_STEP = { tool: '', args: json, output: json };
+
+const plus = <FontAwesomeIcon icon={faPlus} />;
+
+function Steps({ reference }: { reference: number }) {
+  return (
+    <Form.List name={[reference, 'steps']}>
+      {(steps, { add, remove }) => (
+        <>
+          {steps.map((step, index) => (
+            <ItemCard
+              key={step.key}
+              title={`Step ${index + 1}`}
+              onRemove={() => remove(step.name)}
+            >
+              <Form.Item
+                label="Tool"
+                name={[step.name, 'tool']}
+                rules={[
+                  { required: true, whitespace: true, message: 'Enter the tool name' },
+                ]}
+              >
+                <Input placeholder="get_order" />
+              </Form.Item>
+              <Form.Item
+                label="Arguments"
+                name={[step.name, 'args']}
+                rules={[valueRule]}
+                required
+              >
+                <ValueInput label="Arguments" />
+              </Form.Item>
+              <Form.Item
+                label="Output"
+                name={[step.name, 'output']}
+                rules={[valueRule]}
+                required
+                style={{ marginBottom: 0 }}
+              >
+                <ValueInput label="Output" />
+              </Form.Item>
+            </ItemCard>
+          ))}
+          <Button type="dashed" icon={plus} onClick={() => add(EMPTY_STEP)}>
+            Add step
+          </Button>
+        </>
+      )}
+    </Form.List>
+  );
+}
+
+export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
+  const references = Form.useWatch('references', form);
+  const referenceIds = [
+    ...new Set((references ?? []).map((item) => item?.id).filter(Boolean)),
+  ];
+
+  return (
+    <>
+      <Form.Item label="Name" name="name" rules={nameRules}>
+        <Input placeholder="Order support" />
+      </Form.Item>
+
+      <Card title="Recorded tool calls" style={{ marginBottom: 12 }}>
+        <p style={{ marginTop: 0 }}>
+          Real calls from earlier conversations. The supervisor bases the simulated
+          replies on them. Leave out personal data.
+        </p>
+        <Form.List name="references">
+          {(fields, { add, remove }) => (
+            <>
+              {fields.map((field, index) => (
+                <ItemCard
+                  key={field.key}
+                  title={`Reference ${index + 1}`}
+                  onRemove={() => remove(field.name)}
+                >
+                  <Form.Item label="ID" name={[field.name, 'id']} rules={idRules}>
+                    <Input placeholder="orders" />
+                  </Form.Item>
+                  <Steps reference={field.name} />
+                </ItemCard>
+              ))}
+              <Button
+                type="dashed"
+                icon={plus}
+                onClick={() => add({ id: '', steps: [EMPTY_STEP] })}
+              >
+                Add reference
+              </Button>
+            </>
+          )}
+        </Form.List>
+      </Card>
+
+      <Card title="Cases" style={{ marginBottom: 12 }}>
+        <Form.List name="cases">
+          {(fields, { add, remove }) => (
+            <>
+              {fields.map((field, index) => (
+                <ItemCard
+                  key={field.key}
+                  title={`Case ${index + 1}`}
+                  onRemove={fields.length > 1 ? () => remove(field.name) : undefined}
+                >
+                  <Form.Item label="ID" name={[field.name, 'id']} rules={idRules}>
+                    <Input placeholder="late-order" />
+                  </Form.Item>
+                  <Form.Item
+                    label="Input"
+                    name={[field.name, 'input']}
+                    rules={[valueRule]}
+                    required
+                    extra="What the assistant receives at the start."
+                  >
+                    <ValueInput label="Input" />
+                  </Form.Item>
+                  <Form.Item
+                    label="Plan for the supervisor"
+                    name={[field.name, 'plan']}
+                    rules={[valueRule]}
+                    required
+                    extra="The goal and what the assistant must not do. The assistant never sees it."
+                  >
+                    <ValueInput label="Plan for the supervisor" />
+                  </Form.Item>
+                  <Form.Item
+                    label="References"
+                    name={[field.name, 'referenceIds']}
+                    style={{ marginBottom: 0 }}
+                    extra="The supervisor can only read the references chosen here."
+                    rules={[
+                      {
+                        validator: (_, value: string[] = []) => {
+                          const gone = value.filter((id) => !referenceIds.includes(id));
+                          return gone.length
+                            ? Promise.reject(
+                                new Error(`There is no reference ${gone.join(', ')}`),
+                              )
+                            : Promise.resolve();
+                        },
+                      },
+                    ]}
+                  >
+                    <Select
+                      mode="multiple"
+                      placeholder="None"
+                      notFoundContent="Add a reference first"
+                      options={referenceIds.map((id) => ({ value: id, label: id }))}
+                    />
+                  </Form.Item>
+                </ItemCard>
+              ))}
+              <Button type="dashed" icon={plus} onClick={() => add(EMPTY_CASE)}>
+                Add case
+              </Button>
+            </>
+          )}
+        </Form.List>
+      </Card>
+    </>
+  );
+}

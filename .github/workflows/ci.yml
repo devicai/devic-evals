@@ -1,0 +1,53 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:8
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: yarn install --frozen-lockfile
+      - run: yarn typecheck && yarn lint && yarn build
+      - run: yarn test --runInBand && yarn test:e2e
+      - run: yarn --cwd cli run check && yarn --cwd cli test
+      - run: yarn --cwd frontend install --frozen-lockfile
+      - run: yarn --cwd frontend typecheck && yarn --cwd frontend lint && yarn --cwd frontend test && yarn --cwd frontend build
+      - name: Exercise the host and CLI
+        env:
+          EVALS_CONFIG: config.example.yml
+          EVALS_API_URL: http://127.0.0.1:3100/api/v1
+        run: |
+          node dist/main.js &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3100/health/ready
+          node test/demo.mjs
+      - name: Verify the two-client Compose stack
+        env:
+          EVALS_CONFIG_FILE: ./config.tenants.yml
+          CLIENT_UID: example-one
+          SECOND_CLIENT_UID: example-two
+          PORT: 3310
+          FRONTEND_PORT: 5317
+        run: |
+          export MODULE_API_KEY="$(openssl rand -hex 32)"
+          export SECOND_API_KEY="$(openssl rand -hex 32)"
+          trap 'docker compose down -v' EXIT
+          docker compose up --build -d --wait
+          node test/compose.mjs

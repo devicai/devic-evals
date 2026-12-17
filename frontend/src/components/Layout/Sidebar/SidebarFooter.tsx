@@ -1,5 +1,7 @@
 import { Avatar, Card, Popover, Menu } from 'antd';
 import Meta from 'antd/es/card/Meta';
+import { useNavigate } from 'react-router';
+import { useSession } from '../../../context/SessionContext';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faAngleDown,
@@ -14,21 +16,31 @@ import {
  *
  * Structure:
  *   - Avatar (initials or image)
- *   - User name + email (ellipsis on overflow)
+ *   - Kind of access + scope (ellipsis on overflow)
  *   - Up/down chevrons hint indicating a popover
- *   - Popover on click: profile header + menu (Settings, Documentation, Logout)
- *
- * Replace the hardcoded user with your own auth context.
+ *   - Popover: access header + menu (Settings, Documentation, Log Out). Log Out
+ *     forgets the API key of this tab, so it only appears when there is one.
  */
 
-// TODO: replace with your auth context
-const CURRENT_USER = {
-  name: 'Module User',
-  email: 'user@example.com',
-  imageUrl: undefined as string | undefined,
-};
+/** This client has no users: the identity is the API key and its scope. */
+function useIdentity() {
+  const { session, hasKey } = useSession();
+  const scope = Object.values(session?.scope ?? {}).join(', ');
+  return {
+    name: !session
+      ? 'Not connected'
+      : session.authenticated
+        ? 'API key access'
+        : 'Local access',
+    detail: scope || session?.roles.join(', ') || 'Open settings',
+    hasKey,
+  };
+}
 
 function FooterPopoverContent() {
+  const navigate = useNavigate();
+  const identity = useIdentity();
+  const { setKey } = useSession();
   return (
     <Menu
       style={{ width: 200, border: 'none', padding: 0 }}
@@ -53,7 +65,7 @@ function FooterPopoverContent() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {CURRENT_USER.name}
+                {identity.name}
               </div>
               <div
                 style={{
@@ -64,7 +76,7 @@ function FooterPopoverContent() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {CURRENT_USER.email}
+                {identity.detail}
               </div>
             </div>
           ),
@@ -75,29 +87,34 @@ function FooterPopoverContent() {
           key: 'settings',
           icon: <FontAwesomeIcon icon={faGear} />,
           label: 'Settings',
-          onClick: () => (window.location.href = '/settings'),
+          onClick: () => navigate('/settings'),
         },
         {
           key: 'documentation',
           icon: <FontAwesomeIcon icon={faBook} />,
           label: 'Documentation',
-          onClick: () => window.open('https://docs.devic.ai', '_blank'),
+          onClick: () => window.open('https://docs.devic.ai', '_blank', 'noopener'),
         },
-        {
-          key: 'logout',
-          icon: <FontAwesomeIcon icon={faArrowRightFromBracket} />,
-          label: 'Log Out',
-          onClick: () => {
-            // TODO: implement logout in your module
-            console.log('logout');
-          },
-        },
+        ...(identity.hasKey
+          ? [
+              {
+                key: 'logout',
+                icon: <FontAwesomeIcon icon={faArrowRightFromBracket} />,
+                label: 'Log Out',
+                onClick: () => {
+                  setKey('');
+                  navigate('/settings');
+                },
+              },
+            ]
+          : []),
       ]}
     />
   );
 }
 
 export function SidebarFooter() {
+  const identity = useIdentity();
   return (
     <div
       style={{
@@ -121,8 +138,8 @@ export function SidebarFooter() {
         >
           <Meta
             avatar={
-              <Avatar src={CURRENT_USER.imageUrl}>
-                {CURRENT_USER.name
+              <Avatar>
+                {identity.name
                   ?.split(' ')
                   ?.map((w) => w[0]?.toUpperCase())
                   ?.slice(0, 2)
@@ -153,7 +170,7 @@ export function SidebarFooter() {
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {CURRENT_USER.name}
+                    {identity.name}
                   </div>
                   <div
                     style={{
@@ -162,7 +179,7 @@ export function SidebarFooter() {
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {CURRENT_USER.email}
+                    {identity.detail}
                   </div>
                 </div>
                 <div
