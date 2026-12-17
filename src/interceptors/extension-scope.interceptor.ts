@@ -1,4 +1,12 @@
-import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
+import { HealthController } from '../health/health.controller';
+import {
+  BadRequestException,
+  CallHandler,
+  ExecutionContext,
+  Inject,
+  Injectable,
+  NestInterceptor,
+} from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { ExtensionProperty } from '../config/config.types';
 import { EXTENSIONS_TOKEN } from '../providers/extensions.provider';
@@ -7,7 +15,7 @@ import { EXTENSIONS_TOKEN } from '../providers/extensions.provider';
  * Intercepts every request and resolves extension property values from headers.
  *
  * The resolved scope is attached to `req.extensionScope` and automatically
- * used by BaseRepository to filter queries and enrich create operations.
+ * used by Store to filter queries and enrich create operations.
  *
  * If a required extension header is missing, responds with 400.
  */
@@ -19,24 +27,18 @@ export class ExtensionScopeInterceptor implements NestInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (context.getClass() === HealthController) return next.handle();
     const req = context.switchToHttp().getRequest();
     const scope: Record<string, string> = {};
 
     for (const ext of this.extensions) {
       const headerValue = req.headers[ext.headerName.toLowerCase()];
 
-      if (ext.required && !headerValue) {
-        const res = context.switchToHttp().getResponse();
-        res.status(400).json({
-          statusCode: 400,
-          error: 'Bad Request',
-          message: `Missing required header: ${ext.headerName}`,
-          details: {
-            header: ext.headerName,
-            extension: ext.name,
-          },
-        });
-        return new Observable((subscriber) => subscriber.complete());
+      if (
+        (ext.required && !headerValue) ||
+        (headerValue !== undefined && typeof headerValue !== 'string')
+      ) {
+        throw new BadRequestException('Missing or invalid scope header ' + ext.headerName);
       }
 
       if (headerValue) {

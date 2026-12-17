@@ -1,7 +1,13 @@
+import { useState } from 'react';
 import { Menu, MenuProps } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useLocation, useNavigate } from 'react-router';
+import { listExperiments } from '../../../api';
+import { useResource } from '../../../hooks/useResource';
 import { MODULE_CONFIG } from './moduleConfig';
+
+const RECENT_LIMIT = 20;
+const MAX_ITEMS = 5;
 
 type MenuItem = Required<MenuProps>['items'][number];
 
@@ -29,39 +35,57 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
   const subtleColor = '#8c8c8c';
   const normalizedSearch = (searchText || '').toLowerCase().trim();
 
-  const allChildItems: MenuItem[] = MODULE_CONFIG.sections.map((section) => ({
-    key: `${MODULE_CONFIG.name.toLowerCase()}-${section.key}`,
-    icon: (
-      <FontAwesomeIcon
-        icon={section.icon}
-        style={{ fontSize: 13, color: subtleColor }}
-      />
-    ),
-    label: section.disabled ? (
-      <span style={{ color: subtleColor }}>
-        {section.label}{' '}
-        <span style={{ fontSize: 11, fontStyle: 'italic' }}>(coming soon)</span>
-      </span>
-    ) : (
-      section.label
-    ),
-    disabled: section.disabled,
-    onClick: section.disabled ? undefined : () => navigate(section.path),
-  }));
+  // Recent experiments hang from the module section. The list page has them all.
+  const { data, error } = useResource(
+    `recent:${location.pathname}`,
+    (signal) => listExperiments(RECENT_LIMIT, 0, signal),
+  );
+  const [recent, setRecent] = useState(data);
+  if (data && data !== recent) setRecent(data);
 
-  // Filter children by search text
-  const childItems = normalizedSearch
-    ? allChildItems.filter((item: any) => {
-        const label =
-          typeof item.label === 'string'
-            ? item.label
-            : MODULE_CONFIG.sections.map((s) => s.label).join(' ');
-        return (
-          label.toLowerCase().includes(normalizedSearch) ||
-          MODULE_CONFIG.name.toLowerCase().includes(normalizedSearch)
-        );
-      })
-    : allChildItems;
+  const matches = (recent?.data ?? []).filter((item) =>
+    item.name.toLowerCase().includes(normalizedSearch),
+  );
+  const note = (key: string, label: string): MenuItem => ({
+    key,
+    label: (
+      <span style={{ fontStyle: 'italic', fontSize: 12, color: subtleColor }}>
+        {label}
+      </span>
+    ),
+    onClick: () => navigate(MODULE_CONFIG.basePath),
+  });
+  const hidden =
+    (normalizedSearch ? matches.length : (recent?.pagination.total ?? 0)) -
+    Math.min(matches.length, MAX_ITEMS);
+
+  const childItems: MenuItem[] = [
+    ...MODULE_CONFIG.sections.map((section) => ({
+      key: section.path,
+      icon: (
+        <FontAwesomeIcon
+          icon={section.icon}
+          style={{ fontSize: 13, color: subtleColor }}
+        />
+      ),
+      label: section.label,
+      onClick: () => navigate(section.path),
+    })),
+    ...matches.slice(0, MAX_ITEMS).map((item) => {
+      const path = `/experiments/${encodeURIComponent(item.id)}`;
+      return {
+        key: path,
+        label: item.name,
+        title: item.name,
+        onClick: () => navigate(path),
+      };
+    }),
+    ...(!recent && !error ? [note('loading', 'Loading experiments...')] : []),
+    ...(recent && normalizedSearch && !matches.length
+      ? [note('empty', 'No recent experiment matches')]
+      : []),
+    ...(hidden > 0 ? [note('more', `${hidden} more`)] : []),
+  ];
 
   const rootKey = MODULE_CONFIG.name.toLowerCase();
 
@@ -89,15 +113,15 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
     },
   ];
 
-  // Compute which child is selected based on current path
-  const selectedKeys = (() => {
-    for (const section of MODULE_CONFIG.sections) {
-      if (location.pathname.startsWith(section.path) && section.path !== '/') {
-        return [`${rootKey}-${section.key}`];
-      }
-    }
-    return [];
-  })();
+  // A run page selects its experiment. An older experiment selects the section.
+  const experimentPath = location.pathname.split('/').slice(0, 3).join('/');
+  const selectedKeys = !experimentPath.startsWith('/experiments')
+    ? []
+    : matches.slice(0, MAX_ITEMS).some(
+          (item) => `/experiments/${encodeURIComponent(item.id)}` === experimentPath,
+        )
+      ? [experimentPath]
+      : ['/experiments'];
 
   return (
     <Menu

@@ -54,10 +54,93 @@ export function loadConfig(configPath?: string): ModuleConfig {
 
   // Apply defaults
   resolved.extensions = resolved.extensions ?? { properties: [] };
-  resolved.logging = resolved.logging ?? { level: 'info', format: 'json' };
   resolved.auth = resolved.auth ?? { enabled: false, strategy: 'none' };
 
+  validateConfig(resolved);
   return resolved;
 }
 
 export const CONFIG = Symbol('MODULE_CONFIG');
+
+export function validateConfig(c: ModuleConfig) {
+  function ensure(condition: unknown, reason: string) {
+    if (!condition) throw new Error('Invalid config: ' + reason);
+  }
+  ensure(c.database?.provider === 'mongodb' && c.database.uri, 'MongoDB URI required');
+  ensure(Number.isInteger(c.leaseSeconds ?? 120) && (c.leaseSeconds ?? 120) >= 1, 'leaseSeconds');
+  const names = new Set<string>();
+  for (const ext of c.extensions.properties) {
+    ensure(
+      /^[a-z][a-zA-Z0-9_]*$/.test(ext.name) &&
+        !names.has(ext.name) &&
+        ![
+          'kind',
+          'scope',
+          'revision',
+          'payload',
+          'created',
+          'internal',
+          'status',
+          'retryAfter',
+          'constructor',
+          'prototype',
+        ].includes(ext.name),
+      'reserved or duplicate extension',
+    );
+    ensure(
+      ext.type === 'string' &&
+        ext.entities === '*' &&
+        ext.source === 'header' &&
+        /^x-[a-z0-9-]+$/.test(ext.headerName) &&
+        !['x-api-key', 'x-evals-lease'].includes(ext.headerName),
+      'use string scope headers for all entities',
+    );
+    names.add(ext.name);
+  }
+  if (c.auth.enabled) {
+    const keys = c.auth.apiKeys ?? [];
+    ensure(
+      c.auth.strategy === 'api-key' &&
+        keys.length &&
+        keys.every(
+          (x) =>
+            x.key &&
+            x.name &&
+            x.roles?.length &&
+            x.roles.every((r) => ['author', 'host', 'supervisor', 'reader'].includes(r)),
+        ),
+      'configure service keys and roles',
+    );
+    ensure(
+      new Set(keys.map((k) => k.name)).size === keys.length &&
+        new Set(keys.map((k) => k.key)).size === keys.length,
+      'duplicate API key or principal',
+    );
+    for (const k of keys)
+      for (const field of Object.keys(k.scope ?? {}))
+        ensure(names.has(field), 'unknown pinned scope');
+  } else {
+    ensure(
+      ['127.0.0.1', '::1'].includes(c.server.host ?? '127.0.0.1') &&
+        !c.supervisor?.enabled &&
+        !c.extensions.properties.length,
+      'authentication required for remote, internal inference or scoped service',
+    );
+  }
+  if (c.supervisor?.enabled) {
+    const rates = c.supervisor.usdPerMillion;
+    if (rates)
+      ensure(
+        [rates.input, rates.cached, rates.output].every((x) => Number.isFinite(x) && x >= 0),
+        'invalid supervisor pricing',
+      );
+    const endpoint = new URL(c.supervisor.endpoint);
+    ensure(
+      c.supervisor.apiKey &&
+        c.supervisor.model &&
+        (endpoint.protocol === 'https:' ||
+          ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)),
+      'supervisor configuration',
+    );
+  }
+}

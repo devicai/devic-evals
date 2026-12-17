@@ -1,62 +1,34 @@
+import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe, Logger } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { loadConfig } from './config/config.loader';
-
-async function bootstrap() {
-  const config = loadConfig();
-  const logger = new Logger('Bootstrap');
-
-  const app = await NestFactory.create(AppModule, {
-    logger: config.logging?.level
-      ? [config.logging.level, 'error', 'warn']
-      : ['log', 'error', 'warn'],
+import { CONFIG } from './config/config.loader';
+import { ModuleConfig } from './config/config.types';
+export async function makeApp() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger: ['warn', 'error'],
   });
-
-  // Global prefix
-  const basePath = config.server.basePath ?? '/api/v1';
-  app.setGlobalPrefix(basePath, { exclude: ['health', 'health/ready'] });
-
-  // Validation
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
-  // CORS
-  if (config.server.cors?.enabled) {
-    app.enableCors({
-      origin: config.server.cors.origins,
-    });
-  }
-
-  // Swagger / OpenAPI
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Devic OS Module')
-    .setDescription('Auto-generated API documentation')
-    .setVersion(process.env.npm_package_version ?? '0.1.0')
+  const config = app.get<ModuleConfig>(CONFIG);
+  const prefix = config.server.basePath ?? '/api/v1';
+  app.setGlobalPrefix(prefix, { exclude: ['health', 'health/ready'] });
+  app.useBodyParser('json', { limit: '2mb' });
+  if (config.server.cors?.enabled) app.enableCors({ origin: config.server.cors.origins });
+  const spec = new DocumentBuilder()
+    .setTitle('Devic Evals')
+    .setDescription(
+      'Standalone evaluation service. See API.md for payloads and supervision protocol.',
+    )
+    .setVersion('1.0')
+    .addApiKey({ type: 'apiKey', in: 'header', name: 'x-api-key' }, 'apiKey')
     .build();
-
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup(`${basePath}/docs`, app, document);
-
-  // Start
-  const port = config.server.port ?? 3100;
-  await app.listen(port);
-
-  logger.log(`Service running on port ${port}`);
-  logger.log(`API docs: http://localhost:${port}${basePath}/docs`);
-
-  if (config.extensions.properties.length > 0) {
-    const extNames = config.extensions.properties.map((e) => e.name).join(', ');
-    logger.log(`Entity extensions active: ${extNames}`);
-  } else {
-    logger.log('No entity extensions configured (standalone mode)');
-  }
+  SwaggerModule.setup(prefix + '/docs', app, SwaggerModule.createDocument(app, spec));
+  return app;
 }
-
-bootstrap();
+async function bootstrap() {
+  const app = await makeApp();
+  const { server } = app.get<ModuleConfig>(CONFIG);
+  app.enableShutdownHooks();
+  await app.listen(server.port, server.host ?? '127.0.0.1');
+}
+if (require.main === module) void bootstrap();

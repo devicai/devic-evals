@@ -1,0 +1,16 @@
+server:
+  host: 0.0.0.0
+  port: 3100
+  basePath: /api/v1
+database:
+  provider: mongodb
+  uri: ${DATABASE_URI}
+extensions:
+  properties: []
+auth:
+  enabled: true
+  strategy: api-key
+  apiKeys:
+    - name: local-integrator
+      key: ${MODULE_API_KEY}
+      roles: [author, host, supervisor, reader]

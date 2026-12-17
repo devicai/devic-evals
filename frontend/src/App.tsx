@@ -1,7 +1,10 @@
 import { ConfigProvider, theme } from 'antd';
-import { Routes, Route } from 'react-router';
+import { Navigate, Routes, Route } from 'react-router';
 import AppLayout from './components/Layout/AppLayout';
-import HomePage from './pages/HomePage';
+import ExperimentLayout from './pages/ExperimentLayout';
+import ExperimentPage from './pages/ExperimentPage';
+import ExperimentsPage from './pages/ExperimentsPage';
+import RunPage from './pages/RunPage';
 import SettingsPage from './pages/SettingsPage';
 
 /**
@@ -50,8 +53,14 @@ function App() {
       >
         <Routes>
           <Route element={<AppLayout />}>
-            <Route index element={<HomePage />} />
+            <Route index element={<Navigate to="/experiments" replace />} />
+            <Route path="experiments" element={<ExperimentsPage />} />
+            <Route path="experiments/:experimentId" element={<ExperimentLayout />}>
+              <Route index element={<ExperimentPage />} />
+              <Route path="runs/:runId" element={<RunPage />} />
+            </Route>
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/experiments" replace />} />
           </Route>
         </Routes>
       </div>

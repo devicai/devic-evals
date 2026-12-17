@@ -21,6 +21,7 @@ RUN yarn install --frozen-lockfile --production && yarn cache clean
 
 COPY --from=builder /app/dist ./dist
 
+USER node
 EXPOSE 3100
 
 CMD ["node", "dist/main.js"]

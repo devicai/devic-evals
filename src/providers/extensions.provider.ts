@@ -25,8 +25,7 @@ export function applyExtensions(
 ): void {
   for (const ext of extensions) {
     const applies =
-      ext.entities === '*' ||
-      (Array.isArray(ext.entities) && ext.entities.includes(entityName));
+      ext.entities === '*' || (Array.isArray(ext.entities) && ext.entities.includes(entityName));
 
     if (!applies) continue;
 

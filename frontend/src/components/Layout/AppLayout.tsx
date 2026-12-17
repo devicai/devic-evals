@@ -35,6 +35,7 @@ function AppLayout() {
       <main
         style={{
           flex: 1,
+          minWidth: 0,
           backgroundColor: token.colorBgContainer,
           borderRadius: 8,
           padding: 10,

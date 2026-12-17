@@ -1,10 +1,10 @@
 import { Avatar, Card, Popover, Menu } from 'antd';
 import Meta from 'antd/es/card/Meta';
+import { useNavigate } from 'react-router';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faAngleDown,
   faAngleUp,
-  faArrowRightFromBracket,
   faGear,
   faBook,
 } from '@fortawesome/free-solid-svg-icons';
@@ -16,19 +16,19 @@ import {
  *   - Avatar (initials or image)
  *   - User name + email (ellipsis on overflow)
  *   - Up/down chevrons hint indicating a popover
- *   - Popover on click: profile header + menu (Settings, Documentation, Logout)
- *
- * Replace the hardcoded user with your own auth context.
+ *   - Popover: profile header + menu (Settings, Documentation). There is no
+ *     Log Out item because this client has no session of its own.
  */
 
-// TODO: replace with your auth context
+/** There is no session: whoever serves this page owns the API key. */
 const CURRENT_USER = {
-  name: 'Module User',
-  email: 'user@example.com',
+  name: 'Experiment viewer',
+  email: 'Read only',
   imageUrl: undefined as string | undefined,
 };
 
 function FooterPopoverContent() {
+  const navigate = useNavigate();
   return (
     <Menu
       style={{ width: 200, border: 'none', padding: 0 }}
@@ -75,22 +75,13 @@ function FooterPopoverContent() {
           key: 'settings',
           icon: <FontAwesomeIcon icon={faGear} />,
           label: 'Settings',
-          onClick: () => (window.location.href = '/settings'),
+          onClick: () => navigate('/settings'),
         },
         {
           key: 'documentation',
           icon: <FontAwesomeIcon icon={faBook} />,
           label: 'Documentation',
-          onClick: () => window.open('https://docs.devic.ai', '_blank'),
-        },
-        {
-          key: 'logout',
-          icon: <FontAwesomeIcon icon={faArrowRightFromBracket} />,
-          label: 'Log Out',
-          onClick: () => {
-            // TODO: implement logout in your module
-            console.log('logout');
-          },
+          onClick: () => window.open('https://docs.devic.ai', '_blank', 'noopener'),
         },
       ]}
     />

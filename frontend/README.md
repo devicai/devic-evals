@@ -1,6 +1,70 @@
-# Frontend — Devic Module Design System
+# Devic Evals frontend
 
-This is the **official frontend scaffold** for Devic open-source modules. It replicates the look, feel, and conventions of the main Devic frontend so all modules share a consistent user experience.
+A read-only browser for evaluation experiments. It shows the list of experiments,
+the metrics and acceptance criteria of each one, the timeline of every run and all
+the versions of each result. It talks to the service described in
+[`../API.md`](../API.md) and does not need Devic.
+
+## Run it
+
+Use Node 24 and yarn.
+
+```bash
+cd frontend
+yarn install
+yarn dev        # http://127.0.0.1:5173
+```
+
+To try it without a backend, run `yarn mock` in another terminal. It serves
+synthetic experiments on port 3100.
+
+| Variable | Use |
+|----------|-----|
+| `EVALS_API_URL` | Evaluation service. Default `http://127.0.0.1:3100/api/v1` |
+| `EVALS_API_KEY` | Sent as `x-api-key`. A key with the `reader` role is enough |
+| `EVALS_EXTENSION_HEADERS` | JSON object with extra headers, such as `{"x-client-uid":"..."}` |
+
+`yarn dev` and `yarn preview` read these variables and add the headers in their
+local proxy, which only accepts GET. Do not rename them to `VITE_*`: Vite would
+write the key into the public bundle.
+
+## Host the build
+
+`yarn build` writes static files to `dist/`. The page calls `/api/v1` on its own
+origin, so the server that hosts it has to:
+
+1. Return `index.html` for paths that are not files.
+2. Proxy `GET /api/v1/*` to the evaluation service and add `x-api-key`.
+3. Authenticate people before that. Anyone who can open the page can read every
+   experiment that the key can read.
+
+## Checks
+
+```bash
+yarn typecheck
+yarn lint
+yarn test
+yarn build
+```
+
+## Structure
+
+- `src/api.ts`: types and requests of the protocol.
+- `src/hooks/useResource.ts`: loading, refresh and errors. Open experiments refresh every 5 seconds.
+- `src/lib/`: totals, version differences and formats, without React.
+- `src/components/evaluation/` and `src/pages/`: the interface.
+- `mock/server.mjs`: synthetic service.
+
+Pass rate, cost, tokens and latency by model come from the `balance` of the
+service. The frontend only adds up the usage of a single run.
+
+The rest of this document is the design system shared by all Devic modules.
+
+---
+
+# Devic module design system
+
+This frontend follows the **official scaffold** for Devic open-source modules. It replicates the look, feel, and conventions of the main Devic frontend so all modules share a consistent user experience.
 
 ---
 
@@ -17,18 +81,6 @@ This is the **official frontend scaffold** for Devic open-source modules. It rep
 | Font | Geist (fallback: Inter, system-ui) | 1.7+ |
 
 **Do not** switch to Tailwind, styled-components, or other component libraries. Consistency across modules matters more than individual preferences.
-
----
-
-## Getting Started
-
-```bash
-cd frontend
-yarn install
-yarn dev    # starts dev server on http://localhost:5173
-```
-
-The frontend expects the module backend to be running on `http://localhost:3100`.
 
 ---
 
@@ -288,36 +340,6 @@ Reserve `level={1-3}` for external landing pages if any. In-app views use `level
 
 ---
 
-## File Structure
-
-```
-frontend/
-├── src/
-│   ├── main.tsx                      # Entry point
-│   ├── App.tsx                       # ConfigProvider + routes
-│   ├── index.css                     # Global styles, font, scrollbar
-│   ├── styles/
-│   │   └── dark-theme.css            # Ant Design dark overrides
-│   ├── components/
-│   │   └── Layout/
-│   │       ├── AppLayout.tsx         # Sidebar + content layout
-│   │       └── Sidebar/
-│   │           └── Sidebar.tsx       # Navigation sidebar
-│   ├── pages/
-│   │   ├── HomePage.tsx              # Example page
-│   │   └── SettingsPage.tsx          # Example form page
-│   ├── context/                      # React Context providers
-│   └── hooks/                        # Custom hooks
-├── index.html
-├── package.json
-├── vite.config.ts
-├── tsconfig.json
-├── tsconfig.app.json
-└── tsconfig.node.json
-```
-
----
-
 ## State Management
 
 **Use React Context API**. No Redux, no Zustand, no MobX. This matches the Devic frontend convention and keeps the bar low for contributors.
@@ -350,25 +372,6 @@ export function useModule() {
   return ctx;
 }
 ```
-
----
-
-## Integration with the Module Backend
-
-The frontend calls the module's own backend API (the one scaffolded in `src/` at the repo root). Use the `x-*` headers defined in the backend's `config.yml` extensions when multi-tenancy is configured.
-
-```tsx
-// Example fetch with extension headers
-const response = await fetch(`${API_URL}/documents`, {
-  headers: {
-    'Authorization': `Bearer ${apiKey}`,
-    'x-client-uid': clientUid,
-    'x-project-id': projectId,
-  },
-});
-```
-
-For modules integrated into Devic, these headers are added automatically by the SuntropyAI wrapper. For standalone use, the frontend must provide them itself or omit them if extensions are not configured.
 
 ---
 

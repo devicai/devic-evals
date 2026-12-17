@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Input, Tooltip } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faSearch, faPenToSquare } from '@fortawesome/free-solid-svg-icons';
+import { faSearch, faListCheck } from '@fortawesome/free-solid-svg-icons';
 import { useNavigate } from 'react-router';
 import { SidebarModuleMenu } from './SidebarModuleMenu';
 import { SidebarFooter } from './SidebarFooter';
@@ -23,11 +23,6 @@ import { MODULE_CONFIG } from './moduleConfig';
 export function Sidebar() {
   const [searchText, setSearchText] = useState('');
   const navigate = useNavigate();
-
-  const handleHeaderAction = () => {
-    // Customize this per module — e.g. "Create new document", "New chat", etc.
-    navigate(MODULE_CONFIG.basePath);
-  };
 
   return (
     <div
@@ -54,7 +49,7 @@ export function Sidebar() {
           marginTop: 10,
         }}
       >
-        {/* Logo (module icon + name as placeholder for branding) */}
+        {/* Logo */}
         <div
           onClick={() => navigate('/')}
           style={{
@@ -68,7 +63,6 @@ export function Sidebar() {
             cursor: 'pointer',
           }}
         >
-          {/* Replace this div with an <img src="/logo.svg" /> for your module */}
           <div
             style={{
               width: 28,
@@ -87,7 +81,7 @@ export function Sidebar() {
           </div>
         </div>
 
-        {/* Action icon on the right (e.g. new document, new chat) */}
+        {/* Action icon on the right */}
         <div
           style={{
             position: 'absolute',
@@ -98,17 +92,18 @@ export function Sidebar() {
             alignItems: 'center',
           }}
         >
-          <Tooltip title={`New ${MODULE_CONFIG.name.toLowerCase()}`}>
-            <FontAwesomeIcon
-              icon={faPenToSquare}
-              onClick={handleHeaderAction}
-              style={{
-                fontSize: 18,
-                color: '#d9d9d9',
-                cursor: 'pointer',
-              }}
-              className="hover-opacity clickable"
-            />
+          <Tooltip title="All experiments">
+            <button
+              type="button"
+              className="plain-button"
+              aria-label="All experiments"
+              onClick={() => navigate(MODULE_CONFIG.basePath)}
+            >
+              <FontAwesomeIcon
+                icon={faListCheck}
+                style={{ fontSize: 18, color: '#d9d9d9', cursor: 'pointer' }}
+              />
+            </button>
           </Tooltip>
         </div>
       </div>
@@ -125,6 +120,7 @@ export function Sidebar() {
         <div style={{ padding: '0 12px 8px' }}>
           <Input
             placeholder="Search..."
+            aria-label="Search recent experiments"
             prefix={
               <FontAwesomeIcon
                 icon={faSearch}

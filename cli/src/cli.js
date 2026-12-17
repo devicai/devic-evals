@@ -1,0 +1,324 @@
+import { parseArgs } from 'node:util';
+import { CliError, readConfig, request, usageError } from './client.js';
+
+export const HELP = `devic-evals: supervise a Devic Evals experiment from any coding agent
+
+Usage
+  devic-evals freeze                            < dataset.json
+  devic-evals launch <idempotencyKey>           < experiment.json
+  devic-evals inspect <experimentId>
+  devic-evals dataset <datasetId>
+  devic-evals claim <experimentId> --owner <name> [--format json|env]
+  devic-evals renew <experimentId>
+  devic-evals release <experimentId>
+  devic-evals next <experimentId> [--wait 0-25]
+  devic-evals context <experimentId> <runId>
+  devic-evals evidence <experimentId> <runId>    < query.json
+  devic-evals respond <experimentId> <eventId>   < response.json
+  devic-evals results <experimentId>
+  devic-evals revise <experimentId> <scope>      < revision.json
+
+Environment
+  EVALS_API_URL             Default http://127.0.0.1:3100/api/v1
+  EVALS_API_KEY             Sent as x-api-key when present
+  EVALS_LEASE_ID            Lease returned by claim. Required during external supervision
+  EVALS_EXTENSION_HEADERS   JSON object with extra headers, such as x-client-uid
+
+Options
+  --timeout <seconds>       Time limit for the request. Default 30
+
+Input and output
+  evidence   {"referenceId"?, "tool"?, "query"?}
+  respond    {"verdict", "observation", "replies": [{"id", "output", "evidence"?,
+             "assessment"?}], "patch"?} for a turn, or {"value": {...}} for a result
+  revise     {"version", "value": {...}, "reason"}
+  Answers are JSON on stdout. Errors are JSON on stderr.
+  Exit codes: 0 done, 1 rejected by the API, 2 wrong usage, 3 no usable answer.
+`;
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+async function readInput(stdin) {
+  if (stdin.isTTY) throw usageError('This command reads a JSON object from stdin');
+  const chunks = [];
+  for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
+  let value;
+  try {
+    value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw usageError('stdin is not valid JSON');
+  }
+  if (!isObject(value)) throw usageError('stdin must contain a JSON object');
+  return value;
+}
+
+function onlyKeys(value, allowed, where) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unknown.length) {
+    throw usageError(`${where} has unknown fields: ${unknown.join(', ')}`);
+  }
+}
+
+function checkEvidenceQuery(input) {
+  onlyKeys(input, ['referenceId', 'tool', 'query'], 'The evidence query');
+}
+
+/** Only shape is checked here. The service knows the pending calls and schemas. */
+function checkResponse(input) {
+  if ('value' in input) {
+    onlyKeys(input, ['value', 'supervisorUsage'], 'A result');
+    if (!isObject(input.value)) throw usageError('value must be an object');
+    return;
+  }
+  onlyKeys(input, ['verdict', 'observation', 'replies', 'patch', 'supervisorUsage'], 'A decision');
+  if (!['pass', 'fail', 'review'].includes(input.verdict)) {
+    throw usageError('verdict must be pass, fail or review');
+  }
+  if (typeof input.observation !== 'string' || !input.observation.trim()) {
+    throw usageError('observation must explain the verdict');
+  }
+  if (!Array.isArray(input.replies)) {
+    throw usageError('replies must be an array. Use [] when the turn has no calls');
+  }
+  const ids = new Set();
+  for (const reply of input.replies) {
+    if (!isObject(reply) || typeof reply.id !== 'string' || !('output' in reply)) {
+      throw usageError('Every reply needs the call id and an output');
+    }
+    onlyKeys(reply, ['id', 'output', 'evidence', 'assessment'], 'A reply');
+    if (ids.has(reply.id)) throw usageError(`Reply ${reply.id} is repeated`);
+    ids.add(reply.id);
+    if (
+      reply.evidence !== undefined &&
+      !(Array.isArray(reply.evidence) && reply.evidence.every((id) => typeof id === 'string'))
+    ) {
+      throw usageError('evidence must be an array of step IDs');
+    }
+    if (reply.assessment !== undefined && !isObject(reply.assessment)) {
+      throw usageError('assessment must be an object');
+    }
+  }
+  if (input.patch !== undefined && !isObject(input.patch)) {
+    throw usageError('patch must be an object');
+  }
+  if (input.patch !== undefined && !input.replies.length) {
+    throw usageError('patch is only valid when the turn has calls');
+  }
+}
+
+function checkRevision(input) {
+  onlyKeys(input, ['version', 'value', 'reason'], 'A revision');
+  if (!Number.isInteger(input.version)) {
+    throw usageError('version must be the current integer version');
+  }
+  if (!isObject(input.value)) throw usageError('value must be an object');
+  if (typeof input.reason !== 'string' || !input.reason.trim()) {
+    throw usageError('reason must explain the change');
+  }
+}
+
+function seconds(raw, name, { min, max, integer }) {
+  const value = raw.trim() === '' ? NaN : Number(raw);
+  if (
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max ||
+    (integer && !Number.isInteger(value))
+  ) {
+    throw usageError(`--${name} must be a number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+const experiment = (id, ...rest) => ['experiments', id, ...rest];
+
+const COMMANDS = {
+  freeze: {
+    args: [],
+    check: (body) => onlyKeys(body, ['name', 'cases', 'references'], 'A dataset'),
+    build: (_args, _options, body) => ({ method: 'POST', path: ['datasets'], lease: false, body }),
+  },
+  launch: {
+    args: ['idempotencyKey'],
+    check: (body) => {
+      if (!body.datasetId) throw usageError('datasetId required');
+    },
+    build: ([idempotencyKey], _options, body) => ({
+      method: 'POST',
+      path: ['experiments'],
+      lease: false,
+      idempotencyKey,
+      body,
+    }),
+  },
+  inspect: {
+    args: ['experimentId'],
+    build: ([id]) => ({ path: experiment(id), lease: false }),
+  },
+  dataset: {
+    args: ['datasetId'],
+    build: ([id]) => ({ path: ['datasets', id], lease: false }),
+  },
+  claim: {
+    args: ['experimentId'],
+    options: { owner: { type: 'string' }, format: { type: 'string' } },
+    build([id], { owner, format }) {
+      if (!owner?.trim()) throw usageError('claim needs --owner');
+      if (format !== undefined && !['json', 'env'].includes(format)) {
+        throw usageError('--format must be json or env');
+      }
+      return {
+        method: 'POST',
+        path: experiment(id, 'leases'),
+        body: { owner },
+        lease: false,
+      };
+    },
+  },
+  renew: {
+    args: ['experimentId'],
+    build: ([id]) => ({ method: 'POST', path: experiment(id, 'leases', 'renew') }),
+  },
+  release: {
+    args: ['experimentId'],
+    build: ([id]) => ({
+      method: 'POST',
+      path: experiment(id, 'leases', 'release'),
+    }),
+  },
+  next: {
+    args: ['experimentId'],
+    options: { wait: { type: 'string' } },
+    build([id], options) {
+      const wait = seconds(options.wait ?? '10', 'wait', {
+        min: 0,
+        max: 25,
+        integer: true,
+      });
+      return {
+        path: experiment(id, 'events', 'next'),
+        query: { wait },
+        minimumTimeout: wait + 5,
+      };
+    },
+  },
+  context: {
+    args: ['experimentId', 'runId'],
+    build: ([id, runId]) => ({ path: experiment(id, 'runs', runId, 'context') }),
+  },
+  evidence: {
+    args: ['experimentId', 'runId'],
+    check: checkEvidenceQuery,
+    build: ([id, runId], _options, body) => ({
+      method: 'POST',
+      path: experiment(id, 'runs', runId, 'evidence'),
+      body,
+    }),
+  },
+  respond: {
+    args: ['experimentId', 'eventId'],
+    check: checkResponse,
+    build: ([id, eventId], _options, body) => ({
+      method: 'POST',
+      path: experiment(id, 'events', eventId, 'responses'),
+      body,
+    }),
+  },
+  results: {
+    args: ['experimentId'],
+    // Reading results is also open to callers that do not hold the lease.
+    build: ([id]) => ({ path: experiment(id, 'results'), lease: 'optional' }),
+  },
+  revise: {
+    args: ['experimentId', 'scope'],
+    check: checkRevision,
+    build: ([id, scope], _options, body) => ({
+      method: 'PUT',
+      path: experiment(id, 'results', scope),
+      body,
+    }),
+  },
+};
+
+const shellQuote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`;
+
+function formatLease(lease) {
+  if (typeof lease?.leaseId !== 'string') {
+    throw new CliError(3, 'invalid_response', 'The API did not return a leaseId');
+  }
+  return (
+    `EVALS_LEASE_ID=${shellQuote(lease.leaseId)}\n` +
+    `EVALS_LEASE_EXPIRES_AT=${shellQuote(lease.expiresAt ?? '')}\n`
+  );
+}
+
+async function run({ argv, env, stdin }) {
+  const [name, ...rest] = argv;
+  if (!name || ['help', '--help', '-h'].includes(name)) return HELP;
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  // Arguments are never echoed: one of them could be a misplaced secret.
+  if (!command) throw usageError('Unknown command. Run devic-evals help');
+
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        help: { type: 'boolean', short: 'h' },
+        timeout: { type: 'string' },
+        ...command.options,
+      },
+    });
+  } catch {
+    throw usageError(`Wrong options for ${name}. Secrets are read only from the environment`);
+  }
+  const { values, positionals } = parsed;
+  if (values.help) return HELP;
+  if (
+    positionals.length !== command.args.length ||
+    // "." and ".." survive encoding and would change the request path.
+    positionals.some((value) => ['', '.', '..'].includes(value))
+  ) {
+    throw usageError(`${name} needs ${command.args.map((arg) => `<${arg}>`).join(' ')}`);
+  }
+  const timeout = seconds(values.timeout ?? '30', 'timeout', { min: 1, max: 300 });
+
+  const config = readConfig(env);
+  let body;
+  if (command.check) {
+    body = await readInput(stdin);
+    command.check(body);
+  }
+  const { minimumTimeout = 0, ...options } = command.build(positionals, values, body);
+  const answer = await request(config, {
+    ...options,
+    timeoutMs: Math.max(timeout, minimumTimeout) * 1000,
+  });
+  if (name === 'claim' && values.format === 'env') return formatLease(answer);
+  return `${JSON.stringify(answer, null, 2)}\n`;
+}
+
+function redact(text, env) {
+  return [env.EVALS_API_KEY, env.EVALS_LEASE_ID]
+    .filter(Boolean)
+    .reduce((result, secret) => result.replaceAll(secret, '[redacted]'), text);
+}
+
+export async function main({ argv, env, stdin, stdout, stderr }) {
+  try {
+    stdout.write(await run({ argv, env, stdin }));
+    return 0;
+  } catch (error) {
+    const known = error instanceof CliError;
+    const payload = {
+      error: {
+        code: known ? error.code : 'unexpected',
+        ...(known && error.status ? { status: error.status } : {}),
+        message: redact(error?.message ?? 'Unexpected error', env),
+      },
+    };
+    stderr.write(`${JSON.stringify(payload)}\n`);
+    return known ? error.exitCode : 3;
+  }
+}

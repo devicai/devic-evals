@@ -1,44 +1,29 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { loadConfig, CONFIG } from './config/config.loader';
 import { EXTENSIONS_TOKEN, applyExtensions } from './providers/extensions.provider';
 import { ExtensionScopeInterceptor } from './interceptors/extension-scope.interceptor';
 import { HealthController } from './health/health.controller';
-import { Example, ExampleSchema } from './schemas/example.schema';
-
-// --- Load config at module evaluation time ---
-const config = loadConfig();
-
-// --- Apply extensions to schemas before model registration ---
-applyExtensions(ExampleSchema, 'Example', config.extensions.properties);
-// Add more: applyExtensions(OtherSchema, 'Other', config.extensions.properties);
-
+import { ApiGuard } from './access';
+import { ApiController } from './api.controller';
+import { EntrySchema, Store } from './store';
+import { InternalSupervisor } from './internal';
+const config = loadConfig(process.env.EVALS_CONFIG);
+applyExtensions(EntrySchema, 'Entry', config.extensions.properties);
 @Module({
   imports: [
-    MongooseModule.forRoot(config.database.uri ?? 'mongodb://localhost:27017/module'),
-    MongooseModule.forFeature([{ name: Example.name, schema: ExampleSchema }]),
+    MongooseModule.forRoot(config.database.uri, { retryAttempts: 2 }),
+    MongooseModule.forFeature([{ name: 'Entry', schema: EntrySchema }]),
   ],
-  controllers: [
-    HealthController,
-    // Add your controllers here
-  ],
+  controllers: [HealthController, ApiController],
   providers: [
-    // --- Config & extensions available for injection ---
-    {
-      provide: CONFIG,
-      useValue: config,
-    },
-    {
-      provide: EXTENSIONS_TOKEN,
-      useValue: config.extensions.properties,
-    },
-    // --- Global interceptor: resolves extension scope from headers ---
-    {
-      provide: APP_INTERCEPTOR,
-      useClass: ExtensionScopeInterceptor,
-    },
-    // Add your services and repositories here
+    { provide: CONFIG, useValue: config },
+    { provide: EXTENSIONS_TOKEN, useValue: config.extensions.properties },
+    { provide: APP_INTERCEPTOR, useClass: ExtensionScopeInterceptor },
+    { provide: APP_GUARD, useClass: ApiGuard },
+    Store,
+    InternalSupervisor,
   ],
 })
 export class AppModule {}
