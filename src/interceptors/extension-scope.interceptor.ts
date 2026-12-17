@@ -32,11 +32,15 @@ export class ExtensionScopeInterceptor implements NestInterceptor {
     const scope: Record<string, string> = {};
 
     for (const ext of this.extensions) {
-      const headerValue = req.headers[ext.headerName.toLowerCase()];
+      const headerValue = req.pinnedScope?.[ext.name] ?? req.headers[ext.headerName.toLowerCase()];
 
       if (
         (ext.required && !headerValue) ||
-        (headerValue !== undefined && typeof headerValue !== 'string')
+        (headerValue !== undefined &&
+          (typeof headerValue !== 'string' ||
+            !headerValue.trim() ||
+            headerValue.length > 256 ||
+            headerValue.includes(',')))
       ) {
         throw new BadRequestException('Missing or invalid scope header ' + ext.headerName);
       }

@@ -1,3 +1,7 @@
+import { CONFIG } from '../../src/config/config.loader';
+import type { ModuleConfig } from '../../src/config/config.types';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -76,6 +80,7 @@ beforeAll(async () => {
     process.env.EVALS_CONFIG,
     JSON.stringify({
       server: { port: 0 },
+      mcp: { enabled: true },
       database: {
         provider: 'mongodb',
         uri: 'mongodb://127.0.0.1:' + (process.env.TEST_MONGO_PORT ?? 27017) + '/' + dbName,
@@ -83,7 +88,8 @@ beforeAll(async () => {
       extensions: {
         properties: [
           {
-            name: 'tenantId',
+            name: 'clientUID',
+            index: true,
             type: 'string',
             required: true,
             entities: '*',
@@ -96,9 +102,14 @@ beforeAll(async () => {
         enabled: true,
         strategy: 'api-key',
         apiKeys: [
-          { name: 'admin', key, roles: ['author', 'reader', 'supervisor', 'host'] },
-          { name: 'host', key: host, roles: ['host'] },
-          { name: 'pinned', key: pinned, roles: ['reader'], scope: { tenantId: 'a' } },
+          {
+            name: 'admin',
+            key,
+            trustedScopeHeaders: true,
+            roles: ['author', 'reader', 'supervisor', 'host'],
+          },
+          { name: 'host', key: host, trustedScopeHeaders: true, roles: ['host'] },
+          { name: 'pinned', key: pinned, roles: ['reader'], scope: { clientUID: 'a' } },
         ],
       },
       supervisor: {
@@ -143,7 +154,7 @@ async function api(
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const payload = await r.json();
+  const payload = r.status === 204 ? null : await r.json();
   if (r.status !== status)
     throw Error(
       method +
@@ -176,7 +187,15 @@ test('health, OpenAPI, access, tenant boundaries and idempotent launch', async (
   expect((await (await fetch(base.replace('/api/v1', '/health/ready'))).json()).database).toBe(
     'connected',
   );
-  expect((await (await fetch(base + '/docs-json')).json()).paths).toBeDefined();
+  const docs = (await (await fetch(base + '/docs-json')).json()).paths;
+  const launchDocs = docs['/api/v1/experiments'].post;
+  expect(launchDocs.requestBody.content['application/json'].schema.properties).toHaveProperty(
+    'models',
+  );
+  expect(launchDocs.requestBody.content['application/json'].schema.properties).not.toHaveProperty(
+    'idempotencyKey',
+  );
+  expect(docs['/api/v1/datasets'].parameters[0].name).toBe('x-client-uid');
   await api('/datasets', undefined, { 'x-api-key': '' }, 401);
   await api('/datasets', undefined, { 'x-client-uid': '' }, 400);
   const { e, d, path, req, token, run } = await launch();
@@ -307,4 +326,222 @@ test('CLI can claim and answer a real HTTP event', async () => {
   await cli(['respond', e.id, event.id], leaseId, decision);
   expect((await api(run + '/turns/close/output')).ready).toBe(true);
   await api(path + '/cancel', {}, {}, 200);
+});
+
+async function mcp(headers: Headers, path = '/mcp') {
+  const client = new Client({ name: 'evals-test', version: '1.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(base + path), { requestInit: { headers } }),
+  );
+  return client;
+}
+async function invoke(client: Client, name: string, args: Record<string, unknown>, error?: number) {
+  const response = await client.callTool({ name, arguments: args });
+  const payload = JSON.parse((response.content as { text: string }[])[0].text);
+  if (error) {
+    expect(response.isError).toBe(true);
+    expect(payload.status).toBe(error);
+  } else if (response.isError) throw Error(JSON.stringify(payload));
+  return payload;
+}
+test('clientUID scopes datasets, experiments, profiles and access through both transports', async () => {
+  const a = { 'x-api-key': key, 'x-client-uid': 'a' };
+  const b = { ...a, 'x-client-uid': 'b' };
+  const reader = { 'x-api-key': pinned };
+  const info = await fetch(base + '/session', { headers: reader });
+  expect(await info.json()).toMatchObject({
+    scope: { clientUID: 'a' },
+    roles: ['reader'],
+    mcpEnabled: true,
+  });
+  expect((await fetch(base + '/session', { headers: { 'x-api-key': key } })).status).toBe(400);
+  await api('/datasets', undefined, { 'x-client-uid': 'a, b' }, 400);
+  await api('/datasets', { ...data, clientUID: 'b' }, a, 400);
+  const one = await launch();
+  const d = await api('/datasets', data, b);
+  const e = await api('/experiments', { ...one.req, datasetId: d.id }, { ...b, ...one.token });
+  expect(e.id).not.toBe(one.e.id);
+  expect(
+    (await api('/experiments', undefined, b)).data.some((x: { id: string }) => x.id === one.e.id),
+  ).toBe(false);
+  const db = app.get<Connection>(getConnectionToken());
+  for (const id of [d.id, e.id])
+    expect((await db.model('Entry').findById(id)).get('clientUID')).toBe('b');
+  const config = {
+    name: 'Audit',
+    allowedTools: ['list_datasets', 'get_experiment', 'cancel_experiment'],
+    readOnly: true,
+  };
+  const path = '/mcp-profiles';
+  await api(path, { ...config, allowedTools: ['made_up'] }, a, 400);
+  await api(path, config, reader, 403);
+  const profile = await api(path, config, a);
+  expect((await db.model('McpProfile').findById(profile.id)).get('clientUID')).toBe('a');
+  expect(await api(path, undefined, b)).toEqual([]);
+  const resource = path + '/' + profile.id;
+  await api(resource, undefined, b, 404);
+  await api(resource, { name: 'Other' }, b, 404, 'PATCH');
+  await api(resource, undefined, b, 404, 'DELETE');
+  const catalog = await api(path + '/available-tools');
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(20);
+  expect(catalog).toContainEqual(
+    expect.objectContaining({
+      name: 'get_experiment',
+      writeAccess: false,
+      parameters: expect.arrayContaining([
+        expect.objectContaining({ name: 'experimentId', required: true }),
+      ]),
+    }),
+  );
+  const url = '/mcp/' + profile.id;
+  await expect(mcp(b, url)).rejects.toThrow();
+  await expect(mcp({ ...reader, 'x-client-uid': 'b' })).rejects.toThrow();
+  await expect(mcp({ 'x-api-key': key })).rejects.toThrow();
+  await expect(mcp({ ...a, origin: 'https://invalid.example' })).rejects.toThrow();
+  const scopedKey = randomUUID();
+  app.get<ModuleConfig>(CONFIG).auth.apiKeys!.push({
+    name: 'profile-only',
+    key: scopedKey,
+    roles: ['author'],
+    scope: { clientUID: 'a' },
+    mcpProfileId: profile.id,
+  });
+  const only = { 'x-api-key': scopedKey };
+  await api('/datasets', undefined, only, 403);
+  await expect(mcp(only, '/mcp/another')).rejects.toThrow();
+  const bound = await mcp(only);
+  try {
+    expect((await bound.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'get_experiment',
+      'list_datasets',
+    ]);
+    await invoke(bound, 'cancel_experiment', { experimentId: one.e.id }, 403);
+  } finally {
+    await bound.close();
+  }
+  const client = await mcp(a, url);
+  const restricted = await mcp(reader);
+  try {
+    const args = { experimentId: one.e.id };
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'get_experiment',
+      'list_datasets',
+    ]);
+    expect((await restricted.listTools()).tools.every((t) => t.annotations?.readOnlyHint)).toBe(
+      true,
+    );
+    await invoke(client, 'cancel_experiment', args, 403);
+    await invoke(client, 'get_experiment', { experimentId: e.id }, 404);
+    await invoke(client, 'get_experiment', { ...args, clientUID: 'b' }, 400);
+    expect((await invoke(client, 'get_experiment', args)).id).toBe(one.e.id);
+    await api(resource, { readOnly: false }, a, 200, 'PATCH');
+    expect((await client.listTools()).tools.length).toBe(3);
+    await invoke(restricted, 'cancel_experiment', args, 403);
+    await api(resource, undefined, a, 204, 'DELETE');
+    await expect(client.listTools()).rejects.toThrow();
+  } finally {
+    await client.close();
+    await restricted.close();
+  }
+});
+test('MCP supervisor and REST host share the same run state, evidence and results', async () => {
+  const client = await mcp({ 'x-api-key': key, 'x-client-uid': 'a' });
+  try {
+    const d = await invoke(client, 'create_dataset', data);
+    const e = await invoke(client, 'create_experiment', {
+      ...plan,
+      mode: 'external',
+      datasetId: d.id,
+      idempotencyKey: randomUUID(),
+    });
+    const experimentId = e.id,
+      runId = e.runs[0].id;
+    const path = '/experiments/' + experimentId + '/runs/' + runId;
+    const { leaseId } = await invoke(client, 'claim_experiment', { experimentId, owner: 'mcp' });
+    const args = { experimentId, leaseId };
+    await invoke(client, 'renew_lease', args);
+    await api(path + '/turns', {
+      ...text,
+      id: 'create',
+      final: false,
+      calls: [{ id: 'one', tool: 'create', args: {} }],
+    });
+    const event = await invoke(client, 'next_event', args);
+    await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'b' }, 404);
+    const evidence = await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'a' });
+    const response = {
+      ...decision,
+      replies: [{ id: 'one', output: { id: 'tmp' }, evidence: [evidence.steps[0].id] }],
+      patch: { id: 'tmp' },
+    };
+    await invoke(client, 'respond_to_event', { ...args, eventId: event.id, response });
+    expect(await api(path + '/turns/create/output')).toEqual({
+      ready: true,
+      replies: [{ id: 'one', output: { id: 'tmp' } }],
+    });
+    expect((await invoke(client, 'get_run_context', { ...args, runId })).run.state).toEqual({
+      id: 'tmp',
+    });
+    await api(path + '/turns', { ...text, seq: 2 });
+    for (const kind of ['turn', 'run_result', 'experiment_result']) {
+      const next = await invoke(client, 'next_event', args);
+      expect(next.kind).toBe(kind);
+      await invoke(client, 'respond_to_event', {
+        ...args,
+        eventId: next.id,
+        response: kind === 'turn' ? decision : result,
+      });
+    }
+    expect((await invoke(client, 'get_results', { experimentId })).balance.approved).toBe(true);
+    await invoke(client, 'release_lease', args);
+  } finally {
+    await client.close();
+  }
+});
+
+test('host-only MCP keys cannot access supervisor context or change experiment results', async () => {
+  const { e, path } = await launch();
+  const run = { experimentId: e.id, runId: e.runs[0].id };
+  const client = await mcp({ 'x-api-key': host, 'x-client-uid': 'a' });
+  try {
+    const catalog = await client.listTools();
+    expect(catalog.tools.map((tool) => tool.name).sort()).toEqual([
+      'get_run_input',
+      'get_turn_output',
+      'list_experiments',
+      'submit_turn',
+    ]);
+    expect(
+      (await invoke(client, 'list_experiments', {})).data.some(
+        (x: { id: string }) => x.id === e.id,
+      ),
+    ).toBe(true);
+    expect(await invoke(client, 'get_run_input', run)).toEqual({
+      model: 'baseline',
+      input: data.cases[0].input,
+    });
+    await invoke(client, 'get_experiment', { experimentId: e.id }, 403);
+    await invoke(client, 'submit_turn', { ...run, turn: text });
+    expect(await invoke(client, 'get_turn_output', { ...run, turnId: text.id })).toEqual({
+      ready: false,
+    });
+    await invoke(client, 'revise_result', {}, 403);
+    await api(path + '/cancel', {}, {}, 200);
+    await invoke(client, 'get_turn_output', { ...run, turnId: text.id }, 409);
+  } finally {
+    await client.close();
+  }
+});
+
+test('the MCP switch disables transport without affecting the REST API', async () => {
+  const cfg = app.get<ModuleConfig>(CONFIG);
+  cfg.mcp!.enabled = false;
+  try {
+    await api('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, {}, 404);
+    expect((await api('/session')).mcpEnabled).toBe(false);
+  } finally {
+    cfg.mcp!.enabled = true;
+  }
+  await api('/mcp', undefined, {}, 405);
+  await api('/mcp', undefined, {}, 405, 'DELETE');
 });

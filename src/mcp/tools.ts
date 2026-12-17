@@ -1,0 +1,315 @@
+import { z } from 'zod/v4';
+import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { Actor } from '../access';
+import { Evaluations, permissions } from '../evaluations';
+
+const id = z.string().min(1).max(256);
+const json = z.record(z.string(), z.unknown());
+const experiment = { experimentId: id };
+const run = { ...experiment, runId: id };
+const reserved = { ...experiment, leaseId: id };
+const page = {
+  limit: z.number().int().positive().max(100).optional(),
+  offset: z.number().int().nonnegative().optional(),
+};
+const usage = z.strictObject({
+  inputTokens: z.number(),
+  cachedTokens: z.number(),
+  outputTokens: z.number(),
+  costUsd: z.number(),
+  latencyMs: z.number(),
+});
+const call = z.strictObject({ id, tool: id, args: z.unknown() });
+const reply = z.strictObject({
+  id,
+  output: z.unknown(),
+  evidence: z.array(id).optional(),
+  assessment: json.optional(),
+});
+const decision = z.strictObject({
+  verdict: z.enum(['pass', 'fail', 'review']),
+  observation: z.string(),
+  replies: z.array(reply),
+  patch: json.optional(),
+  supervisorUsage: usage.optional(),
+});
+const result = z.strictObject({ value: json, supervisorUsage: usage.optional() });
+
+function tool<T extends z.ZodRawShape>(
+  action: keyof typeof permissions,
+  name: string,
+  description: string,
+  write: boolean,
+  shape: T,
+  handle: (s: Evaluations, a: Actor, input: z.output<z.ZodObject<T>>) => Promise<unknown>,
+) {
+  const schema = z.strictObject(shape);
+  const spec: Tool = {
+    name,
+    description,
+    inputSchema: z.toJSONSchema(schema, { target: 'draft-7' }) as Tool['inputSchema'],
+    annotations: {
+      readOnlyHint: !write,
+      destructiveHint: action === 'cancel',
+      openWorldHint: false,
+    },
+  };
+  return {
+    action,
+    spec,
+    write,
+    permitted: (a: Actor) => permissions[action].some((role) => a.roles.includes(role)),
+    invoke(s: Evaluations, a: Actor, raw: unknown) {
+      const input = schema.parse(raw);
+      return handle(
+        s,
+        { ...a, lease: 'leaseId' in input ? String(input.leaseId) : undefined },
+        input,
+      );
+    },
+  };
+}
+
+export const tools = [
+  tool(
+    'datasets',
+    'list_datasets',
+    'List immutable datasets in this workspace.',
+    false,
+    page,
+    (s, a, p) => s.datasets(a, String(p.limit ?? 20), String(p.offset ?? 0)),
+  ),
+  tool(
+    'dataset',
+    'get_dataset',
+    'Read a frozen dataset including cases and historical evidence.',
+    false,
+    { datasetId: id },
+    (s, a, p) => s.dataset(a, p.datasetId),
+  ),
+  tool(
+    'createDataset',
+    'create_dataset',
+    'Freeze cases and authorized reference runs. Record coverage, tool shapes, expectations and simulation policy in each plan.',
+    true,
+    {
+      name: id,
+      cases: z.array(
+        z.strictObject({ id, input: z.unknown(), plan: z.unknown(), referenceIds: z.array(id) }),
+      ),
+      references: z.array(
+        z.strictObject({
+          id,
+          steps: z.array(z.strictObject({ tool: id, args: z.unknown(), output: z.unknown() })),
+        }),
+      ),
+    },
+    (s, a, p) => s.createDataset(a, p),
+  ),
+  tool(
+    'experiments',
+    'list_experiments',
+    'List experiments and their current status.',
+    false,
+    page,
+    (s, a, p) => s.experiments(a, String(p.limit ?? 20), String(p.offset ?? 0)),
+  ),
+  tool(
+    'experiment',
+    'get_experiment',
+    'Read the run manifest, decisions, state, billing and revisions.',
+    false,
+    experiment,
+    (s, a, p) => s.experiment(a, p.experimentId),
+  ),
+  tool(
+    'launch',
+    'create_experiment',
+    'Plan paired runs. The first model is the baseline. The host executes the manifest. Reuse the idempotency key on retry.',
+    true,
+    {
+      idempotencyKey: id,
+      name: id,
+      datasetId: id,
+      models: z.array(id),
+      mode: z.enum(['internal', 'external']),
+      repetitions: z.number().int().positive(),
+      runSchema: json,
+      experimentSchema: json,
+      instructions: z.string().optional(),
+      criteria: z.array(
+        z.strictObject({
+          name: id,
+          metric: z.enum([
+            'passRate',
+            'regressions',
+            'costUsd',
+            'savingsPct',
+            'tokens',
+            'latencyP95Ms',
+            'resultRate',
+          ]),
+          op: z.enum(['>=', '<=', '==', '!=', '>', '<']),
+          value: z.number(),
+          severity: z.enum(['warn', 'block']).optional(),
+          model: id.optional(),
+          caseId: id.optional(),
+          path: id.optional(),
+        }),
+      ),
+    },
+    (s, a, { idempotencyKey, ...plan }) => s.launch(a, plan, idempotencyKey),
+  ),
+  tool(
+    'cancel',
+    'cancel_experiment',
+    'Cancel an active experiment and stop accepting new turns.',
+    true,
+    experiment,
+    (s, a, p) => s.cancel(a, p.experimentId),
+  ),
+  tool(
+    'retry',
+    'retry_supervisor',
+    'Resume a paused internal supervisor after resolving repeated provider errors.',
+    true,
+    experiment,
+    (s, a, p) => s.retry(a, p.experimentId),
+  ),
+  tool(
+    'input',
+    'get_run_input',
+    'Host only. Read executor input and selected model.',
+    false,
+    run,
+    (s, a, p) => s.input(a, p.experimentId, p.runId),
+  ),
+  tool(
+    'submit',
+    'submit_turn',
+    'Host only. Submit each assistant message with a stable ID and sequence starting at 1.',
+    true,
+    {
+      ...run,
+      turn: z.strictObject({
+        id,
+        seq: z.number().int(),
+        text: z.string(),
+        calls: z.array(call),
+        final: z.boolean(),
+        usage: usage.optional(),
+      }),
+    },
+    (s, a, p) => s.submit(a, p.experimentId, p.runId, p.turn),
+  ),
+  tool(
+    'output',
+    'get_turn_output',
+    'Host only. Wait for ready before returning simulated tool outputs. Never dispatch real tools.',
+    false,
+    { ...run, turnId: id },
+    (s, a, p) => s.output(a, p.experimentId, p.runId, p.turnId),
+  ),
+  tool(
+    'claim',
+    'claim_experiment',
+    'Reserve an external experiment. Keep the returned lease ID private and use it for supervisor calls.',
+    true,
+    { ...experiment, owner: id },
+    (s, a, p) => s.claim(a, p.experimentId, { owner: p.owner }),
+  ),
+  tool(
+    'renew',
+    'renew_lease',
+    'Renew a supervisor reservation before it expires.',
+    true,
+    reserved,
+    (s, a, p) => s.renew(a, p.experimentId),
+  ),
+  tool('release', 'release_lease', 'Release a supervisor reservation.', true, reserved, (s, a, p) =>
+    s.release(a, p.experimentId),
+  ),
+  tool(
+    'next',
+    'next_event',
+    'Read the pending turn, run grade or experiment grade. Wait up to 25 seconds.',
+    false,
+    { ...reserved, wait: z.number().int().min(0).max(25).optional() },
+    (s, a, p) => s.next(a, p.experimentId, String(p.wait ?? 0)),
+  ),
+  tool(
+    'context',
+    'get_run_context',
+    'Read the plan, input, active run history, state, criteria and schemas.',
+    false,
+    { ...reserved, runId: id },
+    (s, a, p) => s.context(a, p.experimentId, p.runId),
+  ),
+  tool(
+    'evidence',
+    'search_evidence',
+    'Search only references allowed for this run. Registers returned step IDs for later citation.',
+    true,
+    {
+      ...reserved,
+      runId: id,
+      referenceId: id.optional(),
+      tool: id.optional(),
+      query: id.optional(),
+    },
+    (s, a, { experimentId, runId, leaseId: _lease, ...filters }) =>
+      s.evidence(a, experimentId, runId, filters),
+  ),
+  tool(
+    'respond',
+    'respond_to_event',
+    'Simulate every call or submit a schema-valid result. Give a brief factual observation. Never execute business tools.',
+    true,
+    { ...reserved, eventId: id, response: z.union([decision, result]) },
+    (s, a, p) => s.respond(a, p.experimentId, p.eventId, p.response),
+  ),
+  tool(
+    'results',
+    'get_results',
+    'Read versioned grades, comparison checks and billing.',
+    false,
+    experiment,
+    (s, a, p) => s.results(a, p.experimentId),
+  ),
+  tool(
+    'revise',
+    'revise_result',
+    'Append a correction using the current version. Scope is a run ID or experiment. External experiments require a lease.',
+    true,
+    {
+      ...experiment,
+      leaseId: id.optional(),
+      scope: id,
+      value: json,
+      reason: id,
+      version: z.number().int().positive(),
+    },
+    (s, a, p) =>
+      s.revise(a, p.experimentId, p.scope, {
+        version: p.version,
+        value: p.value,
+        reason: p.reason,
+      }),
+  ),
+];
+export const catalog = tools.map(({ spec, write }) => ({
+  name: spec.name,
+  description: spec.description!,
+  write,
+  writeAccess: write,
+  parameters: Object.entries(spec.inputSchema.properties ?? {}).map(([name, value]) => {
+    const field = value as { type?: string; description?: string };
+    return {
+      name,
+      type: field.type ?? 'json',
+      required: spec.inputSchema.required?.includes(name) ?? false,
+      description: field.description ?? name,
+    };
+  }),
+  inputSchema: spec.inputSchema,
+}));

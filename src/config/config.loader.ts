@@ -68,6 +68,8 @@ export function validateConfig(c: ModuleConfig) {
   }
   ensure(c.database?.provider === 'mongodb' && c.database.uri, 'MongoDB URI required');
   ensure(Number.isInteger(c.leaseSeconds ?? 120) && (c.leaseSeconds ?? 120) >= 1, 'leaseSeconds');
+  ensure(c.mcp === undefined || typeof c.mcp?.enabled === 'boolean', 'mcp.enabled must be boolean');
+  const headers = new Set<string>();
   const names = new Set<string>();
   for (const ext of c.extensions.properties) {
     ensure(
@@ -84,6 +86,13 @@ export function validateConfig(c: ModuleConfig) {
           'retryAfter',
           'constructor',
           'prototype',
+          'id',
+          'name',
+          'description',
+          'readOnly',
+          'allowedTools',
+          'createdAt',
+          'updatedAt',
         ].includes(ext.name),
       'reserved or duplicate extension',
     );
@@ -92,10 +101,14 @@ export function validateConfig(c: ModuleConfig) {
         ext.entities === '*' &&
         ext.source === 'header' &&
         /^x-[a-z0-9-]+$/.test(ext.headerName) &&
-        !['x-api-key', 'x-evals-lease'].includes(ext.headerName),
+        !['x-api-key', 'x-evals-lease'].includes(ext.headerName) &&
+        !headers.has(ext.headerName) &&
+        (ext.headerName !== 'x-client-uid' || ext.required === true) &&
+        (ext.name.toLowerCase() !== 'clientuid' || ext.headerName === 'x-client-uid'),
       'use string scope headers for all entities',
     );
     names.add(ext.name);
+    headers.add(ext.headerName);
   }
   if (c.auth.enabled) {
     const keys = c.auth.apiKeys ?? [];
@@ -116,9 +129,30 @@ export function validateConfig(c: ModuleConfig) {
         new Set(keys.map((k) => k.key)).size === keys.length,
       'duplicate API key or principal',
     );
-    for (const k of keys)
-      for (const field of Object.keys(k.scope ?? {}))
-        ensure(names.has(field), 'unknown pinned scope');
+    for (const k of keys) {
+      for (const ext of c.extensions.properties) {
+        if (ext.headerName === 'x-client-uid')
+          ensure(
+            k.trustedScopeHeaders === true || Object.hasOwn(k.scope ?? {}, ext.name),
+            'pin clientUID or explicitly trust adapter scope headers',
+          );
+      }
+      if (k.mcpProfileId !== undefined)
+        ensure(
+          typeof k.mcpProfileId === 'string' && k.mcpProfileId.trim().length > 0,
+          'missing MCP profile ID',
+        );
+      for (const [field, value] of Object.entries(k.scope ?? {}))
+        ensure(
+          names.has(field) &&
+            typeof value === 'string' &&
+            value.trim() === value &&
+            value.length > 0 &&
+            value.length <= 256 &&
+            !value.includes(','),
+          'invalid pinned scope',
+        );
+    }
   } else {
     ensure(
       ['127.0.0.1', '::1'].includes(c.server.host ?? '127.0.0.1') &&

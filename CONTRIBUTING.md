@@ -19,3 +19,5 @@ yarn --cwd frontend build
 ```
 
 Use a feature branch and a conventional commit. Describe the behavior, compatibility and verification in a pull request. Update API.md and the skill for protocol changes. Use synthetic fixtures only. Keep credentials, private prompts and production traces out of the repository, logs and screenshots.
+
+The [two-client quick start](README.md#management-and-client-isolation) exercises the built Nginx, REST and MCP stack. Keep the tool catalog and REST permissions in sync. Add tenant boundary tests for new entities and never use a real tenant in a fixture.

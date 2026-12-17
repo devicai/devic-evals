@@ -1,11 +1,27 @@
 services:
+  frontend:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    ports: ["127.0.0.1:${FRONTEND_PORT:-5173}:80"]
+    depends_on:
+      evals:
+        condition: service_healthy
   evals:
     build: .
     ports: ["127.0.0.1:${PORT:-3100}:3100"]
-    volumes: ["./config.container.yml:/app/config.yml:ro"]
+    volumes: ["${EVALS_CONFIG_FILE:-./config.container.yml}:/app/config.yml:ro"]
     environment:
       DATABASE_URI: mongodb://mongo:27017/evals
       MODULE_API_KEY: ${MODULE_API_KEY:?Set MODULE_API_KEY}
+      CLIENT_UID: ${CLIENT_UID:-}
+      SECOND_API_KEY: ${SECOND_API_KEY:-}
+      SECOND_CLIENT_UID: ${SECOND_CLIENT_UID:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health/ready').then(r=>r.json()).then(b=>process.exit(b.status==='ready'?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     depends_on:
       mongo:
         condition: service_healthy

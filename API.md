@@ -81,7 +81,7 @@ For tenant isolation, enable authentication, require an extension for every enti
 ```yaml
 extensions:
   properties:
-    - { name: tenantId, type: string, required: true, index: true, entities: "*", source: header, headerName: x-client-uid }
+    - { name: clientUID, type: string, required: true, index: true, entities: "*", source: header, headerName: x-client-uid }
 auth:
   enabled: true
   strategy: api-key
@@ -89,7 +89,11 @@ auth:
     - name: example-reader
       key: ${READER_KEY}
       roles: [reader]
-      scope: { tenantId: example }
+      scope: { clientUID: example }
 ```
 
-An unpinned key can choose its scope. Reserve such credentials for trusted adapters which validate identity and overwrite client-supplied scope headers. Never distribute them to end users.
+A pinned key supplies the tenant when the header is absent. A conflicting header returns 403. With `x-client-uid` enabled, startup requires each key to carry that scope or explicitly set `trustedScopeHeaders: true`. The latter is for an authenticated server adapter that derives the tenant from the principal and overwrites inbound headers. Missing or ambiguous headers then return 400. Never expose a trusted adapter key in a browser. Send no tenant field in request bodies.
+
+The default extension name follows Operator and ShellPilot, `clientUID`. A host using `clientUId` can set that exact spelling in both `extensions.properties[].name` and each credential's `scope`. Keep the same name for existing data. The name is part of the stored identity. The optional CLI header variable is `EVALS_EXTENSION_HEADERS`.
+
+`GET /session` returns the resolved `scope`, `roles`, `authenticated`, `mcpEnabled` and `internalEnabled`. The auth flag indicates whether key authentication is enabled. No credentials are returned. The [MCP profile API](MCP.md) uses the same scope as datasets and experiments. HTTP discovery is available under `/api/v1/docs-json`.

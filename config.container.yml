@@ -5,6 +5,8 @@ server:
 database:
   provider: mongodb
   uri: ${DATABASE_URI}
+mcp:
+  enabled: true
 extensions:
   properties: []
 auth:

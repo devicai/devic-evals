@@ -38,3 +38,16 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3100/health/ready
           node test/demo.mjs
+      - name: Verify the two-client Compose stack
+        env:
+          EVALS_CONFIG_FILE: ./config.tenants.yml
+          CLIENT_UID: example-one
+          SECOND_CLIENT_UID: example-two
+          PORT: 3310
+          FRONTEND_PORT: 5317
+        run: |
+          export MODULE_API_KEY="$(openssl rand -hex 32)"
+          export SECOND_API_KEY="$(openssl rand -hex 32)"
+          trap 'docker compose down -v' EXIT
+          docker compose up --build -d --wait
+          node test/compose.mjs

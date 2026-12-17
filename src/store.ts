@@ -39,7 +39,7 @@ export const EntrySchema = new Schema<Entry>(
 );
 EntrySchema.index({ kind: 1, scope: 1, created: -1, _id: -1 });
 EntrySchema.index({ internal: 1, status: 1, retryAfter: 1 });
-function key(scope: Scope) {
+export function key(scope: Scope) {
   return JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)));
 }
 export function launchId(scope: Scope, token: string) {

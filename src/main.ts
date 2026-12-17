@@ -22,7 +22,18 @@ export async function makeApp() {
     .setVersion('1.0')
     .addApiKey({ type: 'apiKey', in: 'header', name: 'x-api-key' }, 'apiKey')
     .build();
-  SwaggerModule.setup(prefix + '/docs', app, SwaggerModule.createDocument(app, spec));
+  const docs = SwaggerModule.createDocument(app, spec);
+  for (const path of Object.values(docs.paths)) {
+    if (!config.extensions.properties.length) break;
+    path.parameters = config.extensions.properties.map((ext) => ({
+      name: ext.headerName,
+      in: 'header',
+      required: false,
+      schema: { type: 'string' },
+      description: ext.name + ' from the trusted adapter. Omit for pinned keys.',
+    }));
+  }
+  SwaggerModule.setup(prefix + '/docs', app, docs);
   return app;
 }
 async function bootstrap() {

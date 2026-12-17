@@ -15,7 +15,14 @@ import { ModuleConfig } from './config/config.types';
 import { Scope } from './store';
 
 export type Role = 'host' | 'supervisor' | 'reader' | 'author';
-export type Actor = { roles: Role[]; scope: Scope; name: string; lease?: string };
+export type Actor = {
+  roles: Role[];
+  scope: Scope;
+  name: string;
+  lease?: string;
+  mcpProfileId?: string;
+};
+export const McpTransport = () => SetMetadata('mcpTransport', true);
 export const Access = (...roles: Role[]) => SetMetadata('roles', roles);
 export const Caller = createParamDecorator((_, ctx: ExecutionContext) => {
   const req = ctx.switchToHttp().getRequest();
@@ -23,6 +30,7 @@ export const Caller = createParamDecorator((_, ctx: ExecutionContext) => {
     roles: req.roles,
     scope: req.extensionScope,
     name: req.principal,
+    mcpProfileId: req.mcpProfileId,
     lease: req.headers['x-evals-lease'],
   };
 });
@@ -48,11 +56,18 @@ export class ApiGuard implements CanActivate {
     );
     if (!caller) throw new UnauthorizedException('Invalid service credential');
     if (!caller.roles.some((r) => roles.includes(r as Role))) throw new ForbiddenException();
+    if (caller.mcpProfileId) {
+      if (!this.reflector.get<boolean>('mcpTransport', context.getHandler()))
+        throw new ForbiddenException('MCP-only key');
+      req.mcpProfileId = caller.mcpProfileId;
+    }
     for (const [field, value] of Object.entries(caller.scope ?? {})) {
       const ext = this.config.extensions.properties.find((x) => x.name === field);
-      if (!ext || req.headers[ext.headerName.toLowerCase()] !== value)
-        throw new ForbiddenException('Wrong scope');
+      if (!ext) throw new ForbiddenException('Unknown scope');
+      const supplied = req.headers[ext.headerName];
+      if (supplied !== undefined && supplied !== value) throw new ForbiddenException('Wrong scope');
     }
+    req.pinnedScope = caller.scope;
     req.principal = caller.name;
     req.roles = caller.roles;
     return true;

@@ -23,8 +23,19 @@ you have the repository, use `node <repo>/cli/bin/devic-evals.js` instead. Run
 3. **Do not help the assistant.** It only receives the `output` of each reply. Keep
    the plan, the verdict and hints about the right answer out of `output`.
 4. **Judge each model by the same standard.** Do not lower it for the cheaper one.
-5. **Keep secrets out of sight.** The API key and the lease travel only in the
+5. **Keep secrets out of sight.** When using the CLI, the API key and the lease travel only in the
    environment. Do not print them, pass them as options or write them in results.
+
+## Using a configured MCP connection
+
+The same operations are available through [MCP](../../MCP.md). Use one transport
+per supervision session. If the user has configured MCP, check which tools are
+available. Use `claim_experiment`, `next_event`, `get_run_context`, `search_evidence`,
+`respond_to_event`, `get_results`, `renew_lease` and `release_lease` for the
+corresponding CLI steps. The MCP client supplies authentication. Pass the lease
+identifier only as the tool's `leaseId` argument. Never put it in the simulated
+output, a grade, a transcript or a message. Respect the configured profile and
+tenant. Do not select another endpoint to get around a denied operation.
 
 ## Design a new experiment when requested
 

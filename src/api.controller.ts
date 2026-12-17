@@ -1,4 +1,5 @@
-import { billing, externalResponse } from './billing';
+import { Input, LeaseHeader } from './openapi';
+import { ApiHeader } from '@nestjs/swagger';
 import {
   Body,
   Controller,
@@ -8,121 +9,85 @@ import {
   Headers,
   Param,
   Query,
-  Inject,
   HttpCode,
-  ForbiddenException,
+  Inject,
 } from '@nestjs/common';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { setTimeout as delay } from 'node:timers/promises';
 import { Access, Actor, Caller } from './access';
-import { Store, launchId } from './store';
+import { Evaluations, permissions } from './evaluations';
 import { CONFIG } from './config/config.loader';
 import { ModuleConfig } from './config/config.types';
-import { assert, fields, string, dataset, experiment, Experiment, turn } from './domain';
-import {
-  active,
-  cancel,
-  claim,
-  lease,
-  pending,
-  context,
-  evidence,
-  findRun,
-  output,
-  revise,
-  view,
-} from './session';
-
 @ApiSecurity('apiKey')
 @ApiTags('Evaluations')
 @Controller()
 export class ApiController {
   constructor(
-    private db: Store,
+    private evaluations: Evaluations,
     @Inject(CONFIG) private cfg: ModuleConfig,
   ) {}
-  private get ttl() {
-    return (this.cfg.leaseSeconds ?? 120) * 1000;
+  @Access('author', 'reader', 'supervisor', 'host')
+  @Get('session')
+  session(@Caller() a: Actor) {
+    return {
+      roles: a.roles,
+      scope: a.scope,
+      mcpEnabled: this.cfg.mcp?.enabled === true,
+      authenticated: this.cfg.auth.enabled,
+      internalEnabled: !!this.cfg.supervisor?.enabled,
+    };
   }
-
-  @Access('author')
+  @Access(...permissions.createDataset)
+  @Input('createDataset')
   @Post('datasets')
   createDataset(@Caller() a: Actor, @Body() body: unknown) {
-    return this.db.create('datasets', a.scope, dataset(body));
+    return this.evaluations.createDataset(a, body);
   }
-  @Access('author', 'reader')
+  @Access(...permissions.datasets)
   @Get('datasets')
   datasets(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
-    return this.db.list('datasets', a.scope, +limit, +offset);
+    return this.evaluations.datasets(a, limit, offset);
   }
-  @Access('author', 'reader')
+  @Access(...permissions.dataset)
   @Get('datasets/:id')
   dataset(@Caller() a: Actor, @Param('id') id: string) {
-    return this.db.getDataset(a.scope, id);
+    return this.evaluations.dataset(a, id);
   }
-
-  @Access('author')
+  @Access(...permissions.launch)
+  @Input('launch')
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
   @Post('experiments')
-  async launch(
-    @Caller() a: Actor,
-    @Body() body: unknown,
-    @Headers('idempotency-key') token: string,
-  ) {
-    assert(string(token), 'Idempotency-Key required');
-    assert(
-      typeof body === 'object' && body && 'datasetId' in body && string(body.datasetId),
-      'Missing datasetId',
-    );
-    const d = await this.db.getDataset(a.scope, body.datasetId);
-    const e = experiment(body, d, launchId(a.scope, token));
-    assert(
-      e.mode === 'external' || this.cfg.supervisor?.enabled,
-      'Internal supervisor is disabled',
-    );
-    return view(await this.db.create('experiments', a.scope, e));
+  launch(@Caller() a: Actor, @Body() body: unknown, @Headers('idempotency-key') token: string) {
+    return this.evaluations.launch(a, body, token);
   }
-  @Access('author', 'reader', 'supervisor', 'host')
+  @Access(...permissions.experiments)
   @Get('experiments')
   experiments(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
-    return this.db.list('experiments', a.scope, +limit, +offset);
+    return this.evaluations.experiments(a, limit, offset);
   }
-  @Access('author', 'reader', 'supervisor')
+  @Access(...permissions.experiment)
   @Get('experiments/:id')
-  async experiment(@Caller() a: Actor, @Param('id') id: string) {
-    const e = await this.db.getExperiment(a.scope, id);
-    return { ...view(e), billing: billing(e) };
+  experiment(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.experiment(a, id);
   }
-  @Access('author')
+  @Access(...permissions.cancel)
   @Post('experiments/:id/cancel')
   @HttpCode(200)
   cancel(@Caller() a: Actor, @Param('id') id: string) {
-    return this.db.change(a.scope, id, (e) => {
-      cancel(e);
-      return { status: e.status };
-    });
+    return this.evaluations.cancel(a, id);
   }
-  @Access('author')
+  @Access(...permissions.retry)
   @Post('experiments/:id/retry')
   @HttpCode(200)
   retry(@Caller() a: Actor, @Param('id') id: string) {
-    return this.db.change(a.scope, id, (e) => {
-      assert(e.mode === 'internal' && e.failures >= 3 && pending(e), 'No failed worker to resume');
-      e.failures = 0;
-      delete e.retryAfter;
-      delete e.internalError;
-      return { status: e.status };
-    });
+    return this.evaluations.retry(a, id);
   }
-  @Access('host')
+  @Access(...permissions.input)
   @Get('experiments/:id/runs/:run/input')
-  async input(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
-    const e = await this.db.getExperiment(a.scope, id);
-    active(e);
-    const r = findRun(e, run);
-    const d = await this.db.getDataset(a.scope, e.datasetId);
-    return { input: context(e, d, r).input, model: r.model };
+  input(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
+    return this.evaluations.input(a, id, run);
   }
-  @Access('host')
+  @Access(...permissions.submit)
+  @Input('submit', 'turn')
   @Post('experiments/:id/runs/:run/turns')
   submit(
     @Caller() a: Actor,
@@ -130,98 +95,66 @@ export class ApiController {
     @Param('run') run: string,
     @Body() body: unknown,
   ) {
-    return this.db.change(a.scope, id, (e) => {
-      const r = findRun(e, run);
-      const t = turn(r, body);
-      return { id: t.id, seq: t.seq };
-    });
+    return this.evaluations.submit(a, id, run, body);
   }
-  @Access('host')
+  @Access(...permissions.output)
   @Get('experiments/:id/runs/:run/turns/:turnId/output')
-  async output(
+  output(
     @Caller() a: Actor,
     @Param('id') id: string,
     @Param('run') run: string,
     @Param('turnId') turnId: string,
   ) {
-    const e = await this.db.getExperiment(a.scope, id);
-    return output(findRun(e, run), turnId);
+    return this.evaluations.output(a, id, run, turnId);
   }
-
-  @Access('supervisor')
+  @Access(...permissions.claim)
+  @Input('claim')
   @Post('experiments/:id/leases')
   claim(@Caller() a: Actor, @Param('id') id: string, @Body() body: unknown) {
-    fields(body, 'owner');
-    assert(string(body.owner), 'Owner required');
-    return this.db.change(a.scope, id, (e) => claim(e, a.name, String(body.owner), this.ttl));
+    return this.evaluations.claim(a, id, body);
   }
-  @Access('supervisor')
+  @Access(...permissions.renew)
+  @LeaseHeader()
   @Post('experiments/:id/leases/renew')
   @HttpCode(200)
   renew(@Caller() a: Actor, @Param('id') id: string) {
-    return this.db.change(a.scope, id, (e) => {
-      const l = lease(e, a.name, a.lease);
-      l.expiresAt = new Date(Date.now() + this.ttl).toISOString();
-      return { leaseId: l.leaseId, expiresAt: l.expiresAt };
-    });
+    return this.evaluations.renew(a, id);
   }
-  @Access('supervisor')
+  @Access(...permissions.release)
+  @LeaseHeader()
   @Post('experiments/:id/leases/release')
   @HttpCode(200)
   release(@Caller() a: Actor, @Param('id') id: string) {
-    return this.db.change(a.scope, id, (e) => {
-      lease(e, a.name, a.lease);
-      delete e.lease;
-      return { released: true };
-    });
+    return this.evaluations.release(a, id);
   }
-
-  @Access('supervisor')
+  @Access(...permissions.next)
+  @LeaseHeader()
   @Get('experiments/:id/events/next')
-  async next(@Caller() a: Actor, @Param('id') id: string, @Query('wait') wait = '0') {
-    assert(Number.isInteger(+wait) && +wait >= 0 && +wait <= 25, 'wait must be 0 to 25 seconds');
-    const end = Date.now() + 1000 * Number(wait);
-    for (;;) {
-      const e = await this.db.getExperiment(a.scope, id);
-      if (e.status === 'cancelled') return { status: e.status };
-      lease(e, a.name, a.lease);
-      const event = pending(e);
-      if (event) return event;
-      if (e.status !== 'running' || Date.now() >= end)
-        return { status: e.status === 'running' ? 'idle' : e.status };
-      await delay(Math.min(400, end - Date.now()));
-    }
+  next(@Caller() a: Actor, @Param('id') id: string, @Query('wait') wait = '0') {
+    return this.evaluations.next(a, id, wait);
   }
-  @Access('supervisor')
+  @Access(...permissions.context)
+  @LeaseHeader()
   @Get('experiments/:id/runs/:run/context')
-  async context(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
-    const e = await this.db.getExperiment(a.scope, id);
-    lease(e, a.name, a.lease);
-    return context(e, await this.db.getDataset(a.scope, e.datasetId), findRun(e, run));
+  context(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
+    return this.evaluations.context(a, id, run);
   }
-  @Access('supervisor')
+  @Access(...permissions.evidence)
+  @Input('evidence')
+  @LeaseHeader()
   @Post('experiments/:id/runs/:run/evidence')
   @HttpCode(200)
-  async evidence(
+  evidence(
     @Caller() a: Actor,
     @Param('id') id: string,
     @Param('run') run: string,
     @Body() body: unknown,
   ) {
-    const exp = await this.db.getExperiment(a.scope, id);
-    lease(exp, a.name, a.lease);
-    const d = await this.db.getDataset(a.scope, exp.datasetId);
-    return this.db.change(a.scope, id, (e) => {
-      lease(e, a.name, a.lease);
-      return evidence(e, d, findRun(e, run), body);
-    });
+    return this.evaluations.evidence(a, id, run, body);
   }
-  private supervise<T>(a: Actor, id: string, fn: (e: Experiment, author: string) => T) {
-    return this.db.change(a.scope, id, (e) =>
-      fn(e, a.name + '/' + lease(e, a.name, a.lease).owner),
-    );
-  }
-  @Access('supervisor')
+  @Access(...permissions.respond)
+  @Input('respond', 'response')
+  @LeaseHeader()
   @Post('experiments/:id/events/:event/responses')
   @HttpCode(200)
   respond(
@@ -230,16 +163,16 @@ export class ApiController {
     @Param('event') event: string,
     @Body() body: unknown,
   ) {
-    return this.supervise(a, id, (e, author) => externalResponse(e, event, body, author));
+    return this.evaluations.respond(a, id, event, body);
   }
-  @Access('supervisor', 'author', 'reader')
+  @Access(...permissions.results)
   @Get('experiments/:id/results')
-  async results(@Caller() a: Actor, @Param('id') id: string) {
-    const e = await this.db.getExperiment(a.scope, id);
-    const { status, results, balance } = e;
-    return { status, results, balance, billing: billing(e) };
+  results(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.results(a, id);
   }
-  @Access('author', 'supervisor')
+  @Access(...permissions.revise)
+  @Input('revise')
+  @LeaseHeader(false)
   @Put('experiments/:id/results/:scope')
   revise(
     @Caller() a: Actor,
@@ -247,13 +180,6 @@ export class ApiController {
     @Param('scope') scope: string,
     @Body() body: unknown,
   ) {
-    return this.db.change(a.scope, id, (e) => {
-      if (e.mode === 'internal') {
-        if (!a.roles.includes('author')) throw new ForbiddenException();
-        return revise(e, scope, body, a.name);
-      }
-      if (!a.roles.includes('supervisor')) throw new ForbiddenException();
-      return revise(e, scope, body, a.name + '/' + lease(e, a.name, a.lease).owner);
-    });
+    return this.evaluations.revise(a, id, scope, body);
   }
 }

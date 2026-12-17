@@ -1,5 +1,6 @@
 export interface ModuleConfig {
   server: ServerConfig;
+  mcp?: { enabled: boolean };
   leaseSeconds?: number;
   supervisor?: {
     enabled: boolean;
@@ -49,6 +50,8 @@ export interface AuthConfig {
     name: string;
     key: string;
     roles: string[];
+    mcpProfileId?: string;
+    trustedScopeHeaders?: boolean;
     scope?: Record<string, string>;
   }>;
 }

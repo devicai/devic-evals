@@ -2,7 +2,7 @@
 
 Run an agent in its usual runtime and give it simulated tool responses. An external coding agent or an internal model supervises the experiment, inspects historical examples and assesses each assistant message. The service stores the conversation, isolated simulated state and versioned results in MongoDB.
 
-[API contract](API.md) · [Host adapter](examples/host.mjs) · [CLI](cli/README.md) · [Agent skill](skills/README.md) · [Experiment viewer](frontend/README.md)
+[API contract](API.md) · [Host adapter](examples/host.mjs) · [CLI](cli/README.md) · [Agent skill](skills/README.md) · [Frontend](frontend/README.md) · [MCP tools and profiles](MCP.md)
 
 ## Try a complete experiment
 
@@ -19,7 +19,7 @@ node test/demo.mjs
 
 The smoke test writes a synthetic experiment in the local database. A scripted host creates a record and reads it back using the generated ID. A CLI client reads evidence, answers both calls, grades the final message and submits both results. The test verifies costs and state. No model account is required.
 
-To inspect the experiment, run `cd frontend && yarn install --frozen-lockfile && yarn dev` with the same environment. Open [the viewer](http://127.0.0.1:5173). Stop the services with `docker compose down` from the root. The database volume persists.
+Open the [frontend](http://127.0.0.1:5173) and configure the local key in Settings for this tab. The browser uses the same origin for the API, [Swagger](http://127.0.0.1:5173/api/v1/docs) and [Streamable HTTP MCP](http://127.0.0.1:5173/api/v1/mcp). No key is embedded in the build. Stop the services with `docker compose down`. The database volume persists.
 
 To supervise manually, run `node examples/demo.mjs` instead of the smoke test. Give the printed experiment ID to an agent with the [supervisor skill](skills/devic-evals-supervisor/SKILL.md) and the CLI environment. The demo host waits up to five minutes per assistant message. The supervisor must finish both grades after the host exits.
 
@@ -28,7 +28,7 @@ To supervise manually, run `node examples/demo.mjs` instead of the smoke test. G
 1. Have an authoring agent inspect authorized historical executions in the source system. Record coverage, gaps, replay suitability, input, prompt, tools, event dependencies, expectations and relevant reference IDs in each case. The agent determines evidence sufficiency. The API checks that references exist.
 2. Freeze the dataset, then launch an experiment. Supply model IDs, repetitions, JSON Schemas for both kinds of result and [acceptance criteria](API.md#comparison-rules). Launch returns a manifest with one run per case, model and repetition.
 3. Tag executions in your host with the experiment and run IDs. Keep its inference loop, settings, permissions and metering. Bind the [HTTP adapter](examples/host.mjs) at the tool dispatch boundary **before any side effect**. Call `input()` and submit every assistant message using `exchange(turn)`, including text-only messages and the final turn. Only simulated outputs go back into the conversation. Stop or retry the same turn on errors. Never fall back to live tools.
-4. An external supervisor can resume from each run's history, read evidence and supply judgments via the CLI. The internal supervisor reconstructs that context for each model call. The viewer shows decisions, simulated replies, costs, results and revision history. Use the result schemas to request evidence-backed recommendations for prompts and tools.
+4. An external supervisor can resume from each run's history, read evidence and supply judgments via the CLI. The internal supervisor reconstructs that context for each model call. The frontend shows decisions, simulated replies, costs, results and revision history. Use the result schemas to request evidence-backed recommendations for prompts and tools.
 
 The service runs independently of Devic. This repository contains the host adapter and a scripted host. Connecting an actual runtime, selecting its model and isolating non-tool side effects such as notifications, memory or webhooks are responsibilities of the integrator.
 
@@ -38,13 +38,32 @@ Use Node 24, Yarn Classic and MongoDB on localhost. Copy `config.example.yml` to
 
 For internal supervision enable both `auth.enabled` and `supervisor.enabled` in your local config. Export `MODULE_API_KEY`, `EVALS_CHAT_ENDPOINT` (full HTTPS chat completions URL), `EVALS_MODEL` and `EVALS_MODEL_API_KEY`. Set `EVALS_API_KEY` to the local module key for the demo. Run `node examples/demo.mjs --internal`. This sends experiment content to the configured provider and can incur charges. Use an approved provider that supports JSON object responses. Compose uses a separate configuration with internal inference disabled.
 
+## Management and client isolation
+
+Authors can create datasets, configure and cancel experiments and manage MCP profiles in the frontend. Readers can inspect cases, conversations and results. The [REST API](API.md) and [MCP server](MCP.md) share the same application methods, checks and scoped database. The CLI continues to work with the same API.
+
+By default the service runs in one standalone workspace. To try two isolated clients in a **fresh** Compose project, use these environment variables before starting the stack. Use a separate port pair if another instance is running.
+
+```bash
+export COMPOSE_PROJECT_NAME=devic-evals-tenants
+export EVALS_CONFIG_FILE=./config.tenants.yml
+export MODULE_API_KEY="$(openssl rand -hex 32)"
+export SECOND_API_KEY="$(openssl rand -hex 32)"
+export CLIENT_UID=example-one SECOND_CLIENT_UID=example-two
+docker compose up --build -d --wait
+yarn install --frozen-lockfile
+node test/compose.mjs
+```
+
+[config.tenants.yml](config.tenants.yml) adds the required, indexed `clientUID` string extension to every entity. Each key supplies one scope. A conflicting `x-client-uid` fails. The smoke test writes a synthetic dataset, tests SPA routes and the MCP profile through Nginx, and checks that the other client cannot see it. Use [trusted header mode](API.md#access-and-tenancy) only for authenticated server adapters.
+
 ## Trust boundaries and limits
 
-- Demo credentials have every role. In shared environments separate author, host, supervisor and reader keys. Keep service keys server-side, authenticate human viewers and expose only a GET proxy for the UI. See [frontend hosting](frontend/README.md#host-the-build).
+- Demo credentials have every role. In shared environments separate author, host, supervisor and reader keys. Keep privileged adapter keys server-side. Authenticate users at your gateway and inject only the roles and client scope they hold. See [frontend hosting](frontend/README.md#host-the-build).
 - Only trusted authors should submit schemas and datasets. Store approved data only. References, arguments and results are stored as supplied and may be visible to readers. Restrict access to MongoDB and configure retention and encryption in your infrastructure.
 - For tenancy configure [extension headers and key scopes](API.md#access-and-tenancy). Tenant identity must come from an authenticated adapter.
 - The prototype supports 500 runs per experiment, 2 MiB per JSON request and a 12 MiB stored snapshot per dataset or experiment. Split large experiments. Internal model context limits may be smaller. The internal scheduler processes requests serially per service instance.
-- The UI is read-only. External supervision and revisions use the API or CLI. The service has no production connector, live tool dispatcher or automatic prompt deployment.
+- External supervision and result revisions use the API, CLI or MCP. The service has no production connector, live tool dispatcher or automatic prompt deployment.
 
 ## License
 
