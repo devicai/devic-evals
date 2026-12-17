@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Alert, Button, Skeleton } from 'antd';
+import { Link } from 'react-router';
 import type { Resource } from '../../hooks/useResource';
 
 /** Loading, error and stale states shared by every view that reads from the API. */
@@ -19,11 +20,17 @@ export function ResourceState<T>({
           showIcon
           style={{ marginBottom: 12 }}
           message={data === undefined ? 'Could not load the data' : 'Could not refresh the data'}
-          description={error}
+          description={error.message}
           action={
-            <Button size="small" onClick={reload} loading={loading}>
-              Retry
-            </Button>
+            error.status === 401 ? (
+              <Link className="link" to="/settings">
+                Open settings
+              </Link>
+            ) : (
+              <Button size="small" onClick={reload} loading={loading}>
+                Retry
+              </Button>
+            )
           }
         />
       )}

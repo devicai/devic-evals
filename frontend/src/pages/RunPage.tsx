@@ -1,9 +1,10 @@
 import { UsageSummary } from '../components/evaluation/UsageSummary';
-import { Alert, Card, Result, Space, Tabs, Typography } from 'antd';
+import { Alert, Card, Result, Space, Tabs } from 'antd';
 import { Link, useParams } from 'react-router';
 import { getDataset } from '../api';
 import { JsonView, ObjectView } from '../components/evaluation/JsonView';
-import { PageHeader } from '../components/evaluation/PageHeader';
+import { PageHeader } from '../components/PageHeader';
+import { ReferenceSteps } from '../components/evaluation/ReferenceSteps';
 import { ResultVersions } from '../components/evaluation/ResultVersions';
 import { StatusTag } from '../components/evaluation/Tags';
 import { Timeline } from '../components/evaluation/Timeline';
@@ -65,7 +66,7 @@ function RunPage() {
           showIcon
           style={{ marginBottom: 12 }}
           message="The case and its evidence could not be loaded"
-          description={dataset.error}
+          description={dataset.error.message}
         />
       )}
       <UsageSummary billing={experiment.billing?.runs[run.id]} />
@@ -104,23 +105,7 @@ function RunPage() {
                   <JsonView value={item?.plan} label="Plan" />
                 </Card>
                 {references?.map((reference) => (
-                  <Card key={reference.id} title={`Reference ${reference.id}`}>
-                    <Space direction="vertical" style={{ width: '100%' }}>
-                      {reference.steps.map((step, index) => (
-                        <div key={index}>
-                          <Typography.Text strong>
-                            {reference.id}:{index + 1}
-                          </Typography.Text>{' '}
-                          <Typography.Text code>{step.tool}</Typography.Text>
-                          <JsonView
-                            value={{ args: step.args, output: step.output }}
-                            label={`Step ${index + 1}`}
-                            maxHeight={200}
-                          />
-                        </div>
-                      ))}
-                    </Space>
-                  </Card>
+                  <ReferenceSteps key={reference.id} reference={reference} />
                 ))}
               </Space>
             ),

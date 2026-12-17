@@ -1,10 +1,12 @@
 import { Avatar, Card, Popover, Menu } from 'antd';
 import Meta from 'antd/es/card/Meta';
 import { useNavigate } from 'react-router';
+import { useSession } from '../../../context/SessionContext';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faAngleDown,
   faAngleUp,
+  faArrowRightFromBracket,
   faGear,
   faBook,
 } from '@fortawesome/free-solid-svg-icons';
@@ -14,21 +16,31 @@ import {
  *
  * Structure:
  *   - Avatar (initials or image)
- *   - User name + email (ellipsis on overflow)
+ *   - Kind of access + scope (ellipsis on overflow)
  *   - Up/down chevrons hint indicating a popover
- *   - Popover: profile header + menu (Settings, Documentation). There is no
- *     Log Out item because this client has no session of its own.
+ *   - Popover: access header + menu (Settings, Documentation, Log Out). Log Out
+ *     forgets the API key of this tab, so it only appears when there is one.
  */
 
-/** There is no session: whoever serves this page owns the API key. */
-const CURRENT_USER = {
-  name: 'Experiment viewer',
-  email: 'Read only',
-  imageUrl: undefined as string | undefined,
-};
+/** This client has no users: the identity is the API key and its scope. */
+function useIdentity() {
+  const { session, hasKey } = useSession();
+  const scope = Object.values(session?.scope ?? {}).join(', ');
+  return {
+    name: !session
+      ? 'Not connected'
+      : session.authenticated
+        ? 'API key access'
+        : 'Local access',
+    detail: scope || session?.roles.join(', ') || 'Open settings',
+    hasKey,
+  };
+}
 
 function FooterPopoverContent() {
   const navigate = useNavigate();
+  const identity = useIdentity();
+  const { setKey } = useSession();
   return (
     <Menu
       style={{ width: 200, border: 'none', padding: 0 }}
@@ -53,7 +65,7 @@ function FooterPopoverContent() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {CURRENT_USER.name}
+                {identity.name}
               </div>
               <div
                 style={{
@@ -64,7 +76,7 @@ function FooterPopoverContent() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {CURRENT_USER.email}
+                {identity.detail}
               </div>
             </div>
           ),
@@ -83,12 +95,26 @@ function FooterPopoverContent() {
           label: 'Documentation',
           onClick: () => window.open('https://docs.devic.ai', '_blank', 'noopener'),
         },
+        ...(identity.hasKey
+          ? [
+              {
+                key: 'logout',
+                icon: <FontAwesomeIcon icon={faArrowRightFromBracket} />,
+                label: 'Log Out',
+                onClick: () => {
+                  setKey('');
+                  navigate('/settings');
+                },
+              },
+            ]
+          : []),
       ]}
     />
   );
 }
 
 export function SidebarFooter() {
+  const identity = useIdentity();
   return (
     <div
       style={{
@@ -112,8 +138,8 @@ export function SidebarFooter() {
         >
           <Meta
             avatar={
-              <Avatar src={CURRENT_USER.imageUrl}>
-                {CURRENT_USER.name
+              <Avatar>
+                {identity.name
                   ?.split(' ')
                   ?.map((w) => w[0]?.toUpperCase())
                   ?.slice(0, 2)
@@ -144,7 +170,7 @@ export function SidebarFooter() {
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {CURRENT_USER.name}
+                    {identity.name}
                   </div>
                   <div
                     style={{
@@ -153,7 +179,7 @@ export function SidebarFooter() {
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {CURRENT_USER.email}
+                    {identity.detail}
                   </div>
                 </div>
                 <div

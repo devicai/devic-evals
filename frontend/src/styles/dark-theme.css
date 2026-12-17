@@ -21,11 +21,16 @@
 
   /* --- Inputs --- */
   .ant-input,
+  .ant-input-number,
+  .ant-input-number-affix-wrapper,
   .ant-input-affix-wrapper,
   .ant-select-selector {
     background-color: #2f2f2f !important;
     border-color: #424242 !important;
     color: #d9d9d9 !important;
+  }
+  .ant-input-number-affix-wrapper > .ant-input-number {
+    background-color: transparent !important;
   }
   .ant-input::placeholder,
   .ant-input-affix-wrapper input::placeholder {

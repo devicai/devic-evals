@@ -1,4 +1,4 @@
-/** Read-only client for the evaluation protocol. See API.md in the repo root. */
+/** Client for the evaluation protocol. See API.md in the repo root. */
 
 export type Json = Record<string, unknown>;
 
@@ -114,6 +114,19 @@ export interface Billing {
   supervisor: Meter;
   combined: Meter;
 }
+
+export interface ExperimentInput {
+  name: string;
+  datasetId: string;
+  mode: 'external' | 'internal';
+  models: string[];
+  repetitions: number;
+  runSchema: Json;
+  experimentSchema: Json;
+  criteria: Criterion[];
+  instructions?: string;
+}
+
 export interface Experiment extends ExperimentSummary {
   billing?: Billing & { runs: Record<string, Billing> };
   runs: Run[];
@@ -124,10 +137,20 @@ export interface Experiment extends ExperimentSummary {
   results: ResultVersion[];
   /** Null until the service has closed the experiment. */
   balance: Balance | null;
+  /** Internal supervision stops after three consecutive failures. */
+  failures?: number;
+  internalError?: string;
 }
 
-export interface Dataset {
+export interface DatasetSummary {
   id: string;
+  name: string;
+  createdAt: string;
+  cases: number;
+  references: number;
+}
+
+export interface DatasetInput {
   name: string;
   cases: {
     id: string;
@@ -139,6 +162,41 @@ export interface Dataset {
     id: string;
     steps: { tool: string; args: unknown; output: unknown }[];
   }[];
+}
+
+export interface Dataset extends DatasetInput {
+  id: string;
+  createdAt: string;
+}
+
+export interface McpTool {
+  name: string;
+  description: string;
+  write: boolean;
+}
+
+export interface McpProfileInput {
+  name: string;
+  description?: string;
+  allowedTools: string[];
+  readOnly: boolean;
+}
+
+export interface McpProfile extends McpProfileInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Session {
+  roles: string[];
+  scope: Record<string, string>;
+  mcpEnabled: boolean;
+  /** Whether the service asks for an API key. */
+  authenticated: boolean;
+  internalEnabled?: boolean;
+  /** The server that hosts this page only lets reads through. */
+  readOnlyProxy: boolean;
 }
 
 export interface Page<T> {
@@ -153,48 +211,183 @@ export interface Page<T> {
 
 export const API_BASE = '/api/v1';
 const TIMEOUT_MS = 30_000;
+const KEY_STORAGE = 'devic-evals-api-key';
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
-  let response: Response;
-  let body: unknown;
-  try {
-    response = await fetch(API_BASE + path, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-    });
-    body = await response.json().catch(() => undefined);
-  } catch (error) {
-    if ((error as Error)?.name === 'TimeoutError') {
-      throw new Error('The evaluation service did not answer in time');
-    }
-    throw new Error('The evaluation service is not reachable');
+/** The key lives in this tab only and is never part of the build. */
+export const apiKey = {
+  get: () => sessionStorage.getItem(KEY_STORAGE) ?? '',
+  set: (value: string) => sessionStorage.setItem(KEY_STORAGE, value),
+  clear: () => sessionStorage.removeItem(KEY_STORAGE),
+};
+
+export class ApiError extends Error {
+  /** HTTP status, or 0 when there was no usable answer. */
+  readonly status: number;
+
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
   }
-  if (!response.ok) {
-    const message = (body as { message?: string | string[] } | undefined)
-      ?.message;
-    const detail = Array.isArray(message) ? message.join('; ') : message;
-    throw new Error(detail || `The service answered with HTTP ${response.status}`);
+
+  /** A write without a clear answer may have been applied. */
+  get uncertain() {
+    return this.status === 0 || this.status >= 500;
   }
-  if (!body || typeof body !== 'object') {
-    throw new Error('The service answered with something that is not JSON');
-  }
-  return body as T;
 }
 
+function explain(status: number, body: unknown) {
+  if (status === 401) return 'The API key is missing or is not valid.';
+  const message = (body as { message?: string | string[] } | undefined)?.message;
+  const detail = Array.isArray(message) ? message.join('; ') : message;
+  if (status === 403 && detail === 'MCP-only key') {
+    return 'This API key only works with MCP. Use another one in this page.';
+  }
+  // Nest answers "Forbidden" when a role is missing, which says nothing useful.
+  if (status === 403 && (!detail || /^forbidden/i.test(detail))) {
+    return 'Your API key does not have permission for this.';
+  }
+  if (status === 413 && !detail) return 'The content is too large.';
+  return detail || `The service answered with HTTP ${status}.`;
+}
+
+interface Options {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+async function send(path: string, options: Options = {}) {
+  const { method = 'GET', body, headers, signal } = options;
+  const key = apiKey.get();
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(API_BASE + path, {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(key ? { 'x-api-key': key } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    text = await response.text();
+  } catch (error) {
+    throw new ApiError(
+      (error as Error)?.name === 'TimeoutError'
+        ? 'The evaluation service did not answer in time.'
+        : 'The evaluation service is not reachable.',
+    );
+  }
+  let parsed: unknown;
+  let isJson = true;
+  try {
+    parsed = text ? JSON.parse(text) : undefined;
+  } catch {
+    isJson = false;
+  }
+  if (!response.ok) {
+    throw new ApiError(explain(response.status, parsed), response.status);
+  }
+  if (!isJson) {
+    throw new ApiError('The service answered with something that is not JSON.');
+  }
+  return { data: parsed, headers: response.headers };
+}
+
+async function read<T>(path: string, signal: AbortSignal): Promise<T> {
+  const { data } = await send(path, { signal });
+  if (data === undefined || data === null) {
+    throw new ApiError('The service sent an empty answer.');
+  }
+  return data as T;
+}
+
+const write = async <T>(path: string, options: Options) =>
+  (await send(path, options)).data as T;
+
 const id = encodeURIComponent;
+
+export async function getSession(signal: AbortSignal): Promise<Session> {
+  const { data, headers } = await send('/session', { signal });
+  const session = data as Omit<Session, 'readOnlyProxy'> | undefined;
+  if (!Array.isArray(session?.roles)) {
+    throw new ApiError('The service did not describe this session.');
+  }
+  return {
+    ...session,
+    scope: session.scope ?? {},
+    readOnlyProxy: headers.get('x-evals-read-only') === 'true',
+  };
+}
 
 export const listExperiments = (
   limit: number,
   offset: number,
   signal: AbortSignal,
 ) =>
-  get<Page<ExperimentSummary>>(
+  read<Page<ExperimentSummary>>(
     `/experiments?limit=${limit}&offset=${offset}`,
     signal,
   );
 
 export const getExperiment = (experimentId: string, signal: AbortSignal) =>
-  get<Experiment>(`/experiments/${id(experimentId)}`, signal);
+  read<Experiment>(`/experiments/${id(experimentId)}`, signal);
+
+/** The same token and content always give the same experiment. */
+export const createExperiment = (body: ExperimentInput, token: string) =>
+  write<Experiment>('/experiments', {
+    method: 'POST',
+    body,
+    headers: { 'idempotency-key': token },
+  });
+
+export const cancelExperiment = (experimentId: string) =>
+  write<{ status: ExperimentStatus }>(
+    `/experiments/${id(experimentId)}/cancel`,
+    { method: 'POST' },
+  );
+
+export const retryExperiment = (experimentId: string) =>
+  write<{ status: ExperimentStatus }>(`/experiments/${id(experimentId)}/retry`, {
+    method: 'POST',
+  });
+
+export const listDatasets = (
+  limit: number,
+  offset: number,
+  signal: AbortSignal,
+) =>
+  read<Page<DatasetSummary>>(
+    `/datasets?limit=${limit}&offset=${offset}`,
+    signal,
+  );
 
 export const getDataset = (datasetId: string, signal: AbortSignal) =>
-  get<Dataset>(`/datasets/${id(datasetId)}`, signal);
+  read<Dataset>(`/datasets/${id(datasetId)}`, signal);
+
+export const createDataset = (body: DatasetInput) =>
+  write<Dataset>('/datasets', { method: 'POST', body });
+
+export const listMcpTools = (signal: AbortSignal) =>
+  read<McpTool[]>('/mcp-profiles/available-tools', signal);
+
+export const listMcpProfiles = (signal: AbortSignal) =>
+  read<McpProfile[]>('/mcp-profiles', signal);
+
+export const createMcpProfile = (body: McpProfileInput) =>
+  write<McpProfile>('/mcp-profiles', { method: 'POST', body });
+
+export const updateMcpProfile = (
+  profileId: string,
+  body: Partial<McpProfileInput>,
+) =>
+  write<McpProfile>(`/mcp-profiles/${id(profileId)}`, { method: 'PATCH', body });
+
+export const deleteMcpProfile = (profileId: string) =>
+  write<void>(`/mcp-profiles/${id(profileId)}`, { method: 'DELETE' });

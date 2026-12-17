@@ -89,3 +89,7 @@ a {
   outline: 2px solid #7d95dc;
   outline-offset: 2px;
 }
+
+.code-input {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+}

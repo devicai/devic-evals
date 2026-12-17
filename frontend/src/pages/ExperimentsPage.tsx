@@ -1,17 +1,20 @@
-import { Button, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Button, Space, Table, Tag } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faRotateRight } from '@fortawesome/free-solid-svg-icons';
-import { Link, useSearchParams } from 'react-router';
+import { faPlus } from '@fortawesome/free-solid-svg-icons';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { listExperiments, type ExperimentSummary } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { BaselineTag, StatusTag } from '../components/evaluation/Tags';
+import { PageHeader } from '../components/PageHeader';
+import { useSession } from '../context/SessionContext';
 import { useResource } from '../hooks/useResource';
 import { formatDate } from '../lib/format';
 
-const { Title, Paragraph } = Typography;
 const PAGE_SIZE = 20;
 
 function ExperimentsPage() {
+  const { canWrite } = useSession();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
   const resource = useResource(
@@ -24,23 +27,22 @@ function ExperimentsPage() {
 
   return (
     <div style={{ padding: 10 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-        <div>
-          <Title level={4} style={{ marginTop: 0 }}>Experiments</Title>
-          <Paragraph type="secondary">
-            Compare how models behave on the same cases, with simulated tools.
-          </Paragraph>
-        </div>
-        <Tooltip title="Refresh">
-          <Button
-            type="text"
-            aria-label="Refresh"
-            loading={resource.loading}
-            icon={<FontAwesomeIcon icon={faRotateRight} />}
-            onClick={resource.reload}
-          />
-        </Tooltip>
-      </div>
+      <PageHeader
+        title="Experiments"
+        details="Compare how models behave on the same cases, with simulated tools."
+        resource={resource}
+        extra={
+          canWrite && (
+            <Button
+              type="primary"
+              icon={<FontAwesomeIcon icon={faPlus} />}
+              onClick={() => navigate('/experiments/new')}
+            >
+              New experiment
+            </Button>
+          )
+        }
+      />
       <ResourceState resource={resource}>
         {({ data, pagination }) => (
           <Table<ExperimentSummary>
@@ -48,10 +50,7 @@ function ExperimentsPage() {
             rowKey="id"
             dataSource={data}
             scroll={{ x: 'max-content' }}
-            locale={{
-              emptyText:
-                'There are no experiments yet. Create one through the API to see it here.',
-            }}
+            locale={{ emptyText: 'There are no experiments yet' }}
             pagination={{
               current: page,
               pageSize: PAGE_SIZE,

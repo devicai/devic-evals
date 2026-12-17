@@ -1,5 +1,10 @@
-// Read-only evaluation service with synthetic data, to work on the frontend
-// without a database. Start it with `yarn mock` and then `yarn dev`.
+// Evaluation service with synthetic data in memory, to work on the frontend without
+// a database. Start it with `yarn mock` and then `yarn dev`.
+//
+// MOCK_AUTH=1 asks for a key: synthetic-author-key or synthetic-reader-key.
+// MOCK_MCP=0 turns MCP off. Writes are checked only a little: the rules of the
+// real service are in src/domain.ts.
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const port = Number(process.env.PORT || 3100);
@@ -289,6 +294,38 @@ const experiments = [
   })),
 ];
 
+const stopped = {
+  ...running,
+  id: 'experiment-stopped',
+  name: 'Order support: supervisor stopped',
+  mode: 'internal',
+  createdAt: at(35),
+  failures: 3,
+  internalError: 'The model did not answer in time',
+};
+experiments.splice(1, 0, stopped);
+
+const datasets = [dataset];
+
+const tool = (name, write, description) => ({ name, write, description });
+const tools = [
+  tool('evals_list_experiments', false, 'List experiments'),
+  tool('evals_get_experiment', false, 'Read an experiment and its runs'),
+  tool('evals_create_experiment', true, 'Create an experiment from a dataset'),
+  tool('evals_respond', true, 'Answer a pending event as the supervisor'),
+];
+const profiles = [
+  {
+    id: 'profile-readers',
+    name: 'Readers',
+    description: 'Agents that only look at results',
+    readOnly: true,
+    allowedTools: ['evals_list_experiments', 'evals_get_experiment'],
+    createdAt: at(5),
+    updatedAt: at(5),
+  },
+];
+
 const summary = ({ id, name, mode, status, createdAt, models, datasetId }) => ({
   id,
   name,
@@ -298,30 +335,170 @@ const summary = ({ id, name, mode, status, createdAt, models, datasetId }) => ({
   models,
   datasetId,
 });
+const datasetSummary = ({ id, name, createdAt, cases, references }) => ({
+  id,
+  name,
+  createdAt,
+  cases: cases.length,
+  references: references.length,
+});
 
-createServer((req, res) => {
+class Rejected extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const need = (ok, status, message) => {
+  if (!ok) throw new Rejected(status, message);
+};
+const find = (list, id) => {
+  const found = list.find((item) => item.id === id);
+  need(found, 404, 'Resource not found');
+  return found;
+};
+
+const KEYS = {
+  'synthetic-author-key': ['author', 'supervisor', 'host', 'reader'],
+  'synthetic-reader-key': ['reader'],
+};
+const auth = process.env.MOCK_AUTH === '1';
+const tokens = new Map();
+
+function createExperiment(body, token) {
+  need(token, 400, 'Idempotency-Key required');
+  if (tokens.has(token)) return tokens.get(token);
+  const source = find(datasets, body.datasetId);
+  need(body.mode === 'external', 400, 'Internal supervisor is disabled');
+  const created = {
+    ...body,
+    id: `experiment-${randomUUID()}`,
+    status: 'running',
+    createdAt: new Date().toISOString(),
+    results: [],
+    balance: null,
+    runs: source.cases.flatMap((item) =>
+      Array.from({ length: body.repetitions }, (_, index) =>
+        body.models.map((model) => ({
+          id: randomUUID(),
+          caseId: item.id,
+          model,
+          repetition: index + 1,
+          status: 'ready',
+          turns: [],
+          state: {},
+        })),
+      ).flat(),
+    ),
+  };
+  experiments.unshift(created);
+  tokens.set(token, created);
+  return created;
+}
+
+function handle({ method, parts, query, body, headers }) {
+  const roles = auth ? KEYS[headers['x-api-key']] : KEYS['synthetic-author-key'];
+  need(roles, 401, 'Invalid service credential');
+  need(method === 'GET' || roles.includes('author'), 403, 'Forbidden');
+  const [kind, id, action] = parts;
+  const route = `${method} ${kind}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
+  const page = (list, shape) => {
+    const offset = Number(query.get('offset') ?? 0);
+    const limit = Number(query.get('limit') ?? 20);
+    return {
+      data: list.slice(offset, offset + limit).map(shape),
+      pagination: {
+        total: list.length,
+        offset,
+        limit,
+        hasMore: offset + limit < list.length,
+      },
+    };
+  };
+  if (route === 'GET mcp-profiles/:id' && id === 'available-tools') return tools;
+  switch (route) {
+    case 'GET session':
+      return {
+        roles,
+        scope: auth ? { tenantId: 'synthetic-tenant' } : {},
+        mcpEnabled: process.env.MOCK_MCP !== '0',
+        authenticated: auth,
+        internalEnabled: false,
+      };
+    case 'GET experiments':
+      return page(experiments, summary);
+    case 'GET experiments/:id':
+      return find(experiments, id);
+    case 'POST experiments':
+      return createExperiment(body, headers['idempotency-key']);
+    case 'POST experiments/:id/cancel': {
+      const found = find(experiments, id);
+      need(['running', 'grading'].includes(found.status), 409, 'Already finished');
+      found.status = 'cancelled';
+      found.runs = found.runs.map((item) =>
+        item.status === 'completed' ? item : { ...item, status: 'cancelled' },
+      );
+      return { status: found.status };
+    }
+    case 'POST experiments/:id/retry': {
+      const found = find(experiments, id);
+      found.failures = 0;
+      delete found.internalError;
+      return { status: found.status };
+    }
+    case 'GET datasets':
+      return page(datasets, datasetSummary);
+    case 'GET datasets/:id':
+      return find(datasets, id);
+    case 'POST datasets': {
+      const created = {
+        ...body,
+        id: `dataset-${randomUUID()}`,
+        createdAt: new Date().toISOString(),
+      };
+      datasets.unshift(created);
+      return created;
+    }
+    case 'GET mcp-profiles':
+      return profiles;
+    case 'POST mcp-profiles': {
+      const time = new Date().toISOString();
+      const created = { ...body, id: randomUUID(), createdAt: time, updatedAt: time };
+      profiles.unshift(created);
+      return created;
+    }
+    case 'PATCH mcp-profiles/:id':
+      return Object.assign(find(profiles, id), body, {
+        updatedAt: new Date().toISOString(),
+      });
+    case 'DELETE mcp-profiles/:id':
+      profiles.splice(profiles.indexOf(find(profiles, id)), 1);
+      return undefined;
+    default:
+      throw new Rejected(404, 'Not part of the synthetic service');
+  }
+}
+
+createServer(async (req, res) => {
   const send = (status, body) => {
     res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
+    res.end(body === undefined ? '' : JSON.stringify(body));
   };
-  const url = new URL(req.url, 'http://localhost');
-  const [, , , kind, id, ...rest] = url.pathname.split('/');
-  if (req.method !== 'GET' || rest.length) {
-    return send(404, { message: 'Not part of the synthetic service' });
-  }
-  if (kind === 'experiments' && !id) {
-    const offset = Number(url.searchParams.get('offset') ?? 0);
-    const limit = Number(url.searchParams.get('limit') ?? 20);
-    const total = experiments.length;
-    return send(200, {
-      data: experiments.slice(offset, offset + limit).map(summary),
-      pagination: { total, offset, limit, hasMore: offset + limit < total },
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const url = new URL(req.url, 'http://localhost');
+    const result = handle({
+      method: req.method,
+      parts: url.pathname.split('/').slice(3).map(decodeURIComponent),
+      query: url.searchParams,
+      headers: req.headers,
+      body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined,
     });
+    send(result === undefined ? 204 : 200, result);
+  } catch (error) {
+    send(error.status ?? 400, { message: error.message });
   }
-  const found = (kind === 'datasets' ? [dataset] : experiments).find(
-    (item) => item.id === decodeURIComponent(id ?? ''),
-  );
-  return found ? send(200, found) : send(404, { message: 'Resource not found' });
 }).listen(port, '127.0.0.1', () =>
   console.log(`Synthetic evaluation service on http://127.0.0.1:${port}/api/v1`),
 );

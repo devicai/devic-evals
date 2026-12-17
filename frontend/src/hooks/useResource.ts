@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ApiError } from '../api';
 
 export interface Resource<T> {
   data?: T;
-  error?: string;
+  error?: ApiError;
   loading: boolean;
   reload: () => void;
 }
@@ -20,7 +21,7 @@ export function useResource<T>(
   const [state, setState] = useState<{
     key: string;
     data?: T;
-    error?: string;
+    error?: ApiError;
     loading: boolean;
   }>({ key, loading: true });
   const [attempt, setAttempt] = useState(0);
@@ -40,11 +41,11 @@ export function useResource<T>(
           ? { ...previous, loading: true }
           : { key, loading: true },
       );
-      let error: string | undefined;
+      let error: ApiError | undefined;
       try {
         data = await latest.current.load(controller.signal);
       } catch (reason) {
-        error = (reason as Error).message;
+        error = reason as ApiError;
       }
       if (controller.signal.aborted) return;
       setState((previous) => ({

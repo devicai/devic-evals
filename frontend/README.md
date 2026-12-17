@@ -1,8 +1,8 @@
 # Devic Evals frontend
 
-A read-only browser for evaluation experiments. It shows the list of experiments,
-the metrics and acceptance criteria of each one, the timeline of every run and all
-the versions of each result. It talks to the service described in
+Manage model evaluations from the browser. Authors create datasets and experiments,
+cancel experiments and manage MCP profiles. Readers see cases, conversations,
+metrics and every version of each result. It talks to the service described in
 [`../API.md`](../API.md) and does not need Devic.
 
 ## Run it
@@ -16,17 +16,34 @@ yarn dev        # http://127.0.0.1:5173
 ```
 
 To try it without a backend, run `yarn mock` in another terminal. It serves
-synthetic experiments on port 3100.
+synthetic data on port 3100 and forgets changes when it stops. `MOCK_AUTH=1 yarn mock`
+asks for a key: `synthetic-author-key` or `synthetic-reader-key`.
 
 | Variable | Use |
 |----------|-----|
 | `EVALS_API_URL` | Evaluation service. Default `http://127.0.0.1:3100/api/v1` |
-| `EVALS_API_KEY` | Sent as `x-api-key`. A key with the `reader` role is enough |
-| `EVALS_EXTENSION_HEADERS` | JSON object with extra headers, such as `{"x-client-uid":"..."}` |
+| `EVALS_API_KEY` | Optional. The local proxy adds it and only allows reading |
+| `EVALS_EXTENSION_HEADERS` | Optional JSON object with extra headers for the local proxy |
 
-`yarn dev` and `yarn preview` read these variables and add the headers in their
-local proxy, which only accepts GET. Do not rename them to `VITE_*`: Vite would
-write the key into the public bundle.
+`yarn dev` and `yarn preview` read these variables. Do not rename them to `VITE_*`:
+Vite would write the key into the public bundle.
+
+## API keys
+
+There are three ways to connect:
+
+- **The service has no authentication.** Nothing to set up. Use it only on your machine.
+- **Each person uses their own key.** Leave `EVALS_API_KEY` empty and enter the key in
+  Settings. It stays in the `sessionStorage` of that tab until it is closed or the
+  person logs out. This is the way to make changes.
+- **The proxy adds a key.** Set `EVALS_API_KEY`. Everyone who opens the page shares
+  that key, so the proxy rejects every method except GET and the page hides its
+  write actions. MCP needs POST, so it does not work through this proxy.
+
+The page asks `GET /session` for the roles and the scope of the key. It hides the
+actions that need the `author` role, and the service checks them again. There is no
+tenant selector: the scope comes from the key, or from a trusted proxy that sends
+`x-client-uid`.
 
 ## Host the build
 
@@ -34,9 +51,13 @@ write the key into the public bundle.
 origin, so the server that hosts it has to:
 
 1. Return `index.html` for paths that are not files.
-2. Proxy `GET /api/v1/*` to the evaluation service and add `x-api-key`.
-3. Authenticate people before that. Anyone who can open the page can read every
-   experiment that the key can read.
+2. Proxy `/api/v1/*` to the evaluation service, with all its methods and the
+   `x-api-key` header of the browser. Allow bodies of 2 MiB.
+3. Use HTTPS outside your machine.
+
+If that server adds a key of its own, authenticate people first: anyone who can open
+the page has the access of that key. To share a key only for reading, also reject
+every method except GET and answer with the header `x-evals-read-only: true`.
 
 ## Checks
 
@@ -50,13 +71,20 @@ yarn build
 ## Structure
 
 - `src/api.ts`: types and requests of the protocol.
+- `src/context/SessionContext.tsx`: key of the tab, roles and scope.
 - `src/hooks/useResource.ts`: loading, refresh and errors. Open experiments refresh every 5 seconds.
-- `src/lib/`: totals, version differences and formats, without React.
-- `src/components/evaluation/` and `src/pages/`: the interface.
+- `src/lib/`: form drafts and their checks, totals, version differences and formats, without React.
+- `src/components/forms/`, `src/components/mcp/`, `src/components/evaluation/` and `src/pages/`: the interface.
 - `mock/server.mjs`: synthetic service.
+
+Creating an experiment sends an `Idempotency-Key`. Sending the same form again after
+a network error opens the same experiment instead of creating another one. Datasets
+have no such key, so after an uncertain error the page asks to look at the list.
 
 Pass rate, cost, tokens and latency by model come from the `balance` of the
 service. The frontend only adds up the usage of a single run.
+
+`@ant-design/v5-patch-for-react-19` is needed for Ant Design 5 to work with React 19.
 
 The rest of this document is the design system shared by all Devic modules.
 

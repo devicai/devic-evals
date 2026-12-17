@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Input, Tooltip } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faSearch, faListCheck } from '@fortawesome/free-solid-svg-icons';
-import { useNavigate } from 'react-router';
+import { faSearch, faPenToSquare } from '@fortawesome/free-solid-svg-icons';
+import { Link, useNavigate } from 'react-router';
 import { SidebarModuleMenu } from './SidebarModuleMenu';
 import { SidebarFooter } from './SidebarFooter';
 import { MODULE_CONFIG } from './moduleConfig';
+import { useSession } from '../../../context/SessionContext';
+import devicLogo from '../../../assets/devic-logo.png';
 
 /**
  * Sidebar — matches Devic's Sidebar structure exactly.
@@ -23,6 +25,7 @@ import { MODULE_CONFIG } from './moduleConfig';
 export function Sidebar() {
   const [searchText, setSearchText] = useState('');
   const navigate = useNavigate();
+  const { canWrite } = useSession();
 
   return (
     <div
@@ -50,62 +53,31 @@ export function Sidebar() {
         }}
       >
         {/* Logo */}
-        <div
-          onClick={() => navigate('/')}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 12,
-            height: 30,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            cursor: 'pointer',
-          }}
+        <Link
+          to={MODULE_CONFIG.basePath}
+          style={{ position: 'absolute', top: 0, left: 10, height: 30 }}
         >
-          <div
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 6,
-              background: 'linear-gradient(135deg, #4661B1 0%, #6652b2 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              fontSize: 14,
-              fontWeight: 700,
-            }}
-          >
-            {MODULE_CONFIG.name[0]}
-          </div>
-        </div>
+          <img src={devicLogo} alt="Devic Evals" style={{ height: 30 }} />
+        </Link>
 
         {/* Action icon on the right */}
-        <div
-          style={{
-            position: 'absolute',
-            top: 6,
-            right: 15,
-            display: 'flex',
-            gap: 12,
-            alignItems: 'center',
-          }}
-        >
-          <Tooltip title="All experiments">
-            <button
-              type="button"
-              className="plain-button"
-              aria-label="All experiments"
-              onClick={() => navigate(MODULE_CONFIG.basePath)}
-            >
-              <FontAwesomeIcon
-                icon={faListCheck}
-                style={{ fontSize: 18, color: '#d9d9d9', cursor: 'pointer' }}
-              />
-            </button>
-          </Tooltip>
-        </div>
+        {canWrite && (
+          <div style={{ position: 'absolute', top: 6, right: 15 }}>
+            <Tooltip title="New experiment">
+              <button
+                type="button"
+                className="plain-button"
+                aria-label="New experiment"
+                onClick={() => navigate('/experiments/new')}
+              >
+                <FontAwesomeIcon
+                  icon={faPenToSquare}
+                  style={{ fontSize: 18, color: '#d9d9d9', cursor: 'pointer' }}
+                />
+              </button>
+            </Tooltip>
+          </div>
+        )}
       </div>
 
       {/* --- Scrollable area: search + menus --- */}
@@ -120,7 +92,7 @@ export function Sidebar() {
         <div style={{ padding: '0 12px 8px' }}>
           <Input
             placeholder="Search..."
-            aria-label="Search recent experiments"
+            aria-label="Search sections"
             prefix={
               <FontAwesomeIcon
                 icon={faSearch}
