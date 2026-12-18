@@ -21,6 +21,8 @@ export interface DatasetDraft {
   }[];
   references: {
     id: string;
+    systemPrompt?: string;
+    availableTools?: string;
     steps: { tool: string; args: ValueDraft; output: ValueDraft }[];
   }[];
 }
@@ -70,6 +72,8 @@ export const toDataset = (draft: DatasetDraft): DatasetInput => ({
   })),
   references: (draft.references ?? []).map((reference) => ({
     id: reference.id,
+    ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
+    ...(reference.availableTools?.trim() ? { availableTools: JSON.parse(reference.availableTools) } : {}),
     steps: (reference.steps ?? []).map((step) => ({
       tool: step.tool,
       args: readValue(step.args),
@@ -88,6 +92,8 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
   })),
   references: dataset.references.map((reference) => ({
     id: reference.id,
+    ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
+    ...(reference.availableTools ? { availableTools: JSON.stringify(reference.availableTools, null, 2) } : {}),
     steps: reference.steps.map((step) => ({
       tool: step.tool,
       args: writeValue(step.args),
@@ -99,12 +105,27 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
 const unknownFields = (value: Json, allowed: string[]) =>
   Object.keys(value).filter((key) => !allowed.includes(key));
 
+export function toolsProblem(tools: unknown): string | undefined {
+  if (!Array.isArray(tools)) return 'Available tools must be a JSON array.';
+  const names = new Set<string>();
+  for (const [index, tool] of tools.entries()) {
+    if (!isObject(tool) || !isName(tool.name) ||
+        unknownFields(tool, ['name', 'description', 'inputSchema']).length ||
+        ('description' in tool && typeof tool.description !== 'string') ||
+        ('inputSchema' in tool && !isObject(tool.inputSchema))) {
+      return `Tool ${index + 1} needs a name and may include a description and inputSchema object.`;
+    }
+    if (names.has(tool.name)) return `Repeated tool name "${tool.name}".`;
+    names.add(tool.name);
+  }
+}
+
 /** Problems of a dataset written as JSON. The service has the last word. */
 export function datasetProblems(value: unknown): string[] {
   if (!isObject(value)) return ['The dataset must be a JSON object.'];
   const problems: string[] = [];
-  const check = (item: Json, where: string, allowed: string[]) => {
-    const extra = unknownFields(item, allowed);
+  const check = (item: Json, where: string, allowed: string[], optional: string[] = []) => {
+    const extra = unknownFields(item, [...allowed, ...optional]);
     if (extra.length) {
       problems.push(`${where} has unknown fields: ${extra.join(', ')}.`);
     }
@@ -124,7 +145,14 @@ export function datasetProblems(value: unknown): string[] {
   references.forEach((reference: unknown, index) => {
     const where = `Reference ${index + 1}`;
     if (!isObject(reference)) return problems.push(`${where} must be an object.`);
-    check(reference, where, ['id', 'steps']);
+    check(reference, where, ['id', 'steps'], ['systemPrompt', 'availableTools']);
+    if ('systemPrompt' in reference && typeof reference.systemPrompt !== 'string') {
+      problems.push(`${where} needs a system prompt in plain text.`);
+    }
+    if ('availableTools' in reference) {
+      const problem = toolsProblem(reference.availableTools);
+      if (problem) problems.push(`${where} · ${problem}`);
+    }
     if ('id' in reference && !isName(reference.id)) {
       problems.push(`${where} needs an ID of 1 to ${MAX_NAME} characters.`);
     }

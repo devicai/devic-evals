@@ -28,6 +28,15 @@ asks for a key: `synthetic-author-key` or `synthetic-reader-key`.
 `yarn dev` and `yarn preview` read these variables. Do not rename them to `VITE_*`:
 Vite would write the key into the public bundle.
 
+## Reference runs
+
+Open **References** in a dataset or **Case and evidence** on a run. Expand
+**System prompt** or **Available tools** to see historical instructions,
+tool descriptions and input schemas. A tool with no recorded call was
+available but may not have been used. **Not recorded** means the snapshot
+lacks that field. Use **Copy and edit** to freeze a new version with recovered
+context. Existing experiments keep their original dataset.
+
 ## Follow a simulated reply to its source
 
 In a run's Timeline, select a citation under **Recorded evidence**. Compare the

@@ -330,7 +330,7 @@ function sourceFixture() {
   const dataset = {
     id: 'data', name: 'snapshot', cases: [{ id: 'case', referenceIds: ['ref:a'] }],
     references: [
-      { id: 'ref:a', steps: [1, 2].map((n) => ({ tool: 'read', args: {}, output: { n } })) },
+      { id: 'ref:a', systemPrompt: 'Read first', availableTools: [{ name: 'read' }], steps: [1, 2].map((n) => ({ tool: 'read', args: {}, output: { n } })) },
       { id: 'other', steps: [] },
     ],
   };
@@ -345,6 +345,9 @@ test('source follows a cited position with reader access and no lease', async ()
   assert.deepEqual(requests.map((r) => r.url), ['/api/v1/experiments/exp', '/api/v1/datasets/data']);
   assert.ok(requests.every((r) => r.method === 'GET' && !r.headers['x-evals-lease']));
   assert.equal(value.referenceId, 'ref:a');
+  assert.deepEqual(value.referenceContext, {
+    id: 'ref:a', systemPrompt: 'Read first', availableTools: [{ name: 'read' }],
+  });
   assert.equal(value.reference.steps.length, 2);
   assert.equal(value.recordedStep.output.n, 2);
   assert.equal(value.datasetPath, '/datasets/data?evidence=ref%3Aa%3A2');

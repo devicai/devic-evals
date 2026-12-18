@@ -26,14 +26,31 @@ const schema = {
   required: ['ok'],
   additionalProperties: false,
 };
+const historical = {
+  id: 'a',
+  systemPrompt: 'Look up an existing record before creating one. '.repeat(12),
+  availableTools: [
+    {
+      name: 'lookup',
+      description: 'Find by ID',
+      inputSchema: { type: 'object', required: ['id'] },
+    },
+    { name: 'create' },
+  ],
+};
 const data = {
   name: 'Fixtures',
   cases: [
     { id: 'one', input: 'Create a record', plan: { goal: 'Check the ID' }, referenceIds: ['a'] },
   ],
   references: [
-    { id: 'a', steps: [{ tool: 'create', args: {}, output: { id: 123 } }] },
-    { id: 'b', steps: [{ tool: 'hidden', args: {}, output: false }] },
+    { ...historical, steps: [{ tool: 'create', args: {}, output: { id: 123 } }] },
+    {
+      id: 'b',
+      systemPrompt: 'Other case only',
+      availableTools: [],
+      steps: [{ tool: 'hidden', args: {}, output: false }],
+    },
   ],
 };
 const plan = {
@@ -49,12 +66,14 @@ const text = { id: 'close', seq: 1, text: 'Finished', calls: [], final: true };
 const decision = { verdict: 'pass', observation: 'OK', replies: [] };
 const result = { value: { ok: true } };
 const packets: string[] = [];
+const contexts: unknown[] = [];
 beforeAll(async () => {
   provider = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const packet = JSON.parse(JSON.parse(raw).messages[1].content);
     packets.push(packet.event.kind);
+    contexts.push(packet.referenceContexts);
     const answer =
       packet.event.kind !== 'turn'
         ? result
@@ -231,7 +250,10 @@ test('lease fencing, evidence isolation, durable event retries and versioned res
   await api(run + '/turns', call);
   await api(run + '/turns', { ...call, text: 'conflict' }, {}, 409);
   expect(await api(run + '/turns/t1/output')).toEqual({ ready: false });
-  expect((await api(run + '/context', undefined, h)).referenceIds).toEqual(['a']);
+  const context = await api(run + '/context', undefined, h);
+  expect(context.referenceIds).toEqual(['a']);
+  expect(context.referenceContexts).toEqual([historical]);
+  expect(context.run.readSteps).toEqual([]);
   const event = await api(path + '/events/next?wait=1', undefined, h);
   const url = path + '/events/' + event.id + '/responses';
   const answer = {
@@ -283,6 +305,7 @@ test('internal supervisor searches evidence and finishes both schemas through a 
     if (e.status === 'completed') {
       expect(e.supervisorUsage).toHaveLength(4);
       expect(packets).toEqual(['turn', 'turn', 'run_result', 'experiment_result']);
+      expect(contexts).toEqual([[historical], [historical], [historical], undefined]);
       expect(e.balance.approved).toBe(true);
       expect(e.billing.combined.tokens).toBe(63);
       expect(e.billing.combined.cached).toBe(19);
@@ -467,6 +490,8 @@ test('MCP supervisor and REST host share the same run state, evidence and result
       calls: [{ id: 'one', tool: 'create', args: {} }],
     });
     const event = await invoke(client, 'next_event', args);
+    const scoped = await invoke(client, 'get_run_context', { ...args, runId });
+    expect(scoped.referenceContexts).toEqual([historical]);
     await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'b' }, 404);
     const evidence = await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'a' });
     const response = {

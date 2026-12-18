@@ -127,3 +127,14 @@ test('tokens are different and fit in a header', () => {
   assert.match(newToken(), /^[0-9a-f]{32}$/);
   assert.notEqual(newToken(), newToken());
 });
+
+test('copy and form editing preserve historical prompts, schemas and empty catalogs', () => {
+  for (const tools of [[], [{ name: 'unused', description: 'An alternative', inputSchema: { type: 'object' } }]]) {
+    const value = { ...dataset, references: [{ ...dataset.references[0], systemPrompt: 'Instructions'.repeat(60), availableTools: tools }] };
+    assert.deepEqual(datasetProblems(value), []);
+    assert.deepEqual(toDataset(fromDataset(value)), value);
+  }
+  for (const invalid of [{ systemPrompt: 0 }, { availableTools: ['x'] }, { availableTools: [{name:'x'}, {name:'x'}] }]) {
+    assert.ok(datasetProblems({ ...dataset, references: [{ ...dataset.references[0], ...invalid }] }).length);
+  }
+});

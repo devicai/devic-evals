@@ -4,7 +4,7 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 
 ## Datasets and experiments
 
-- POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
+- POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
 - POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
 - GET /experiments?limit=20&offset=0 lists summaries `{id,name,mode,status,createdAt,models,datasetId}`. GET /experiments/:id returns the summary plus `{runs,runSchema,experimentSchema,criteria,instructions,results,balance}`. The rest of the paths below are relative to /experiments/:id.
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
@@ -20,13 +20,47 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 
 - POST /leases with `{owner:string}` reserves the experiment for one supervisor. Returns `{leaseId,expiresAt}`. Renew with POST /leases/renew and release with POST /leases/release. Use header `x-evals-lease` on all supervisor operations except claiming. Do not send this capability to the executor.
 - GET /events/next?wait=10 waits up to 25 seconds. Returns `{status:"pending",id,kind,scope,turn?,schema?}` or `{status:"idle"|"completed"|"review_required"|"cancelled"}`. Kinds are turn, run_result, experiment_result. Request the same pending event again to resume. Scope is run ID or experiment.
-- GET /runs/:runId/context returns `{run,input,plan,referenceIds,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
+- GET /runs/:runId/context returns `{run,input,plan,referenceIds,referenceContexts,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
 - POST /events/:eventId/responses accepts a decision directly for a turn or `{value:object}` for a result. Retrying an identical event is safe. Resolve exactly the pending call IDs, including an empty array for text. Patch updates the isolated run state. A null value deletes that key.
 - GET /results returns `{results,balance,status}`. PUT /results/:scope with `{version:number,value:object,reason:string}` revises a result after completion. Read the current version first. A run correction marks the experiment review_required until its aggregate is revised. Criteria and usage cannot be changed through result edits.
 
 Example clients should poll with a finite timeout, display API errors and preserve opaque IDs. Local development defaults to http://127.0.0.1:3100/api/v1. The host adapter and supervisor are separate clients. No Devic credentials or real tools are required for synthetic examples.
 
 ## Evidence and supervision
+
+Each frozen reference can carry the effective system prompt and the complete tool
+catalog offered to the historical agent, including tools it never called. Supply
+only authorized model-visible information. Exclude credentials, connection
+settings and private reasoning. No lookup of the current host configuration
+occurs when freezing a dataset.
+
+```json
+{
+  "id": "run-a",
+  "systemPrompt": "Check the record before updating it.",
+  "availableTools": [
+    {"name":"read","description":"Find a record","inputSchema":{"type":"object","required":["id"]}},
+    {"name":"update","description":"Apply a change"}
+  ],
+  "steps": [{"tool":"read","args":{"id":1},"output":{"status":"open"}}]
+}
+```
+
+- `systemPrompt` is text. Each tool has a unique `name`, an optional text
+  `description` and an optional JSON object `inputSchema`. Omit unknown fields.
+  An empty string records an empty prompt. An empty array records zero tools.
+  An action may be absent from the catalog. Keep it as evidence for review.
+- `context.referenceContexts[]` exposes the ID and captured fields only for
+  references assigned to this case, even before any search. The internal
+  supervisor gets the same context at each turn and run grade. This does not
+  register step reads or alter the host input. Keep large catalogs in mind
+  when budgeting model context and the dataset request size.
+- When known, put the evaluated configuration in `case.plan.targetContext` with
+  the same two fields. This is a convention for the evaluation plan. It does
+  not reconfigure the agent. Document changes during a run in the plan.
+  Never infer tool availability from observed calls alone.
+- Old datasets retain their original contents. Freeze a new dataset to add
+  recovered context and use it in a new experiment.
 
 Reference step IDs use `<referenceId>:<one-based position>`. The position is assigned before search filters. Only IDs returned by an evidence search for the current run can be cited. An empty search body reads all permitted steps. Tool matching is exact and query matching searches the serialized step case-insensitively. A citation establishes provenance. The supervisor still evaluates relevance, argument validity, timing, uncertainty and consistency with earlier state. A patch replaces top-level values and is allowed only on turns with tool calls.
 
