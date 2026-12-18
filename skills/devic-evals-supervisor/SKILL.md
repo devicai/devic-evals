@@ -1,6 +1,6 @@
 ---
 name: devic-evals-supervisor
-description: Supervise a Devic Evals experiment as the external evaluator, using the devic-evals CLI. Use when asked to design, supervise, judge, grade, resume or correct an evaluation experiment, to simulate the tool replies of an assistant under test, or to revise the result of an experiment.
+description: Supervise a Devic Evals experiment as the external evaluator, using the devic-evals CLI. Use when asked to trace a simulated reply to the recorded evidence in its dataset, design, supervise, judge, grade, resume or correct an evaluation experiment, to simulate the tool replies of an assistant under test, or to revise the result of an experiment.
 ---
 
 # Supervise a Devic Evals experiment
@@ -37,6 +37,41 @@ identifier only as the tool's `leaseId` argument. Never put it in the simulated
 output, a grade, a transcript or a message. Respect the configured profile and
 tenant. Do not select another endpoint to get around a denied operation.
 
+## Trace a simulated reply to its recorded source
+
+For an audit, use read-only access. Skip experiment creation, claiming and grading.
+
+1. Run `devic-evals inspect "$experiment"`. Find the evaluated run in `runs[]` by
+   `id`, then the turn and `decision.replies[]` entry matching the tool call ID.
+   The reply's `output` is what the evaluated agent received. Follow each ID in
+   `reply.evidence[]`. If empty, report that there is no cited source.
+2. With reader or author access, use the following command. The first run ID is
+   the evaluation run. The reference run belongs to the dataset.
+
+   ```bash
+   devic-evals source "$experiment" "$run" "$evidenceId" --full
+   ```
+
+   Read `recordedStep.tool`, `args` and `output`, and check the surrounding
+   `reference.steps` in order. Match `citations[]` by turn and call ID. Explain
+   differences between the recorded and simulated outputs in terms of the request
+   and prior state. Equal outputs alone do not prove an exact replay.
+3. To verify manually, run `devic-evals dataset "$datasetId"` using the experiment's
+   `datasetId`. Split the citation at the **last** colon. For `orders:west:3`,
+   find `references[].id == "orders:west"` and read `steps[2]`. Positions start
+   at one before any search filter. Confirm the reference is in the case's
+   `referenceIds`. Never substitute an adjacent step or assume turn order matches.
+4. Report the dataset, reference run, position, tool and `datasetPath` returned by
+   `source`. This opens the exact step on the Evals frontend. Only call a trace
+   real when its origin is known. A frozen reference can be synthetic or partial.
+   A reference ID is a host execution ID only when the importer preserved it.
+
+For a supervisor-only key during an existing leased run, use
+`devic-evals evidence "$experiment" "$run"` with `{"referenceId":"orders:west"}`
+on stdin and match the full step ID in `steps[]`. This records a read for the run.
+For a finished experiment without dataset access, report the access limitation.
+Never acquire a lease or run a tool just to inspect a citation.
+
 ## Design a new experiment when requested
 
 Skip this section when an experiment ID is supplied. Use an author credential for setup.
@@ -54,7 +89,10 @@ authorized environment and minimize the fields you export.
    `plan`, including outcome expectations, response shapes, the relevant prompt
    and tools, known external events and allowed state changes. Choose complementary
    reference runs and respect any requested minimum. Reference outputs are examples.
-   Use exact replay only for equivalent requests in equivalent state.
+   Preserve a stable source execution ID as the reference ID when authorized.
+   Keep the steps in chronological order. Document synthetic, edited or partial
+   references in the case plan. Use exact replay only for equivalent requests
+   in equivalent state.
 3. Save a private JSON file and run `devic-evals freeze < dataset.json`. Use the
    returned dataset ID to prepare the experiment. Choose paired models and repetitions,
    criteria and schemas for outcomes, uncertainty and actionable prompt or tool changes.
@@ -120,7 +158,9 @@ assistant may have stopped. Do not loop forever.
    ```
 
    Every filter is optional. `{}` returns all the evidence of the case. You can only
-   cite steps that you have read for this run.
+   cite steps that you have read for this run. Preserve each returned ID exactly
+   in the relevant reply, including when adapting the output. Explain what you
+   changed and why in the assessment or observation.
 3. Write the reply of each call:
    - If a step matches the tool and the arguments, use its output and cite its `id`.
    - If the state has changed since that step, adapt the output to the state.

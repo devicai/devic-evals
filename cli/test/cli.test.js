@@ -25,7 +25,7 @@ before(async () => {
       headers: req.headers,
       body: raw ? JSON.parse(raw) : undefined,
     });
-    const { status = 200, json, text, headers = {}, delay = 0 } = answer;
+    const { status = 200, json, text, headers = {}, delay = 0 } = Array.isArray(answer) ? answer.shift() : answer;
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     res.writeHead(status, { 'content-type': 'application/json', ...headers });
     res.end(text ?? JSON.stringify(json));
@@ -314,4 +314,62 @@ test('an author can freeze, launch and inspect without leaking a supervisor leas
     assert.equal(req.headers['idempotency-key'], args[0] === 'launch' ? 'launch-key' : undefined);
     assert.deepEqual(req.body, input);
   }
+});
+
+function sourceFixture() {
+  const snapshot = {
+    id: 'exp', datasetId: 'data', runs: [
+      { id: 'run', caseId: 'case', turns: [
+        { seq: 1, decision: { replies: [
+          { id: 'a', output: { n: 1 }, evidence: ['ref:a:2'] },
+          { id: 'b', output: { n: 2 }, evidence: ['ref:a:2'] },
+        ] } },
+      ] },
+    ],
+  };
+  const dataset = {
+    id: 'data', name: 'snapshot', cases: [{ id: 'case', referenceIds: ['ref:a'] }],
+    references: [
+      { id: 'ref:a', steps: [1, 2].map((n) => ({ tool: 'read', args: {}, output: { n } })) },
+      { id: 'other', steps: [] },
+    ],
+  };
+  return [{ json: snapshot }, { json: dataset }];
+}
+
+test('source follows a cited position with reader access and no lease', async () => {
+  answer = sourceFixture();
+  const result = await cli(['source', 'exp', 'run', 'ref:a:2', '--full']);
+  assert.equal(result.code, 0);
+  const value = JSON.parse(result.stdout);
+  assert.deepEqual(requests.map((r) => r.url), ['/api/v1/experiments/exp', '/api/v1/datasets/data']);
+  assert.ok(requests.every((r) => r.method === 'GET' && !r.headers['x-evals-lease']));
+  assert.equal(value.referenceId, 'ref:a');
+  assert.equal(value.reference.steps.length, 2);
+  assert.equal(value.recordedStep.output.n, 2);
+  assert.equal(value.datasetPath, '/datasets/data?evidence=ref%3Aa%3A2');
+  assert.deepEqual(value.citations.map((c) => c.sameOutput), [false, true]);
+});
+
+test('source refuses uncited, noncanonical and out-of-case evidence', async () => {
+  for (const id of ['ref:a:1', 'ref:a:02', 'ref:a:0', 'ref:a', 'ref:a:3']) {
+    answer = sourceFixture();
+    const res = await cli(['source', 'exp', 'run', id]);
+    assert.equal(res.code, 2);
+    assert.equal(res.stdout, '');
+  }
+  answer = sourceFixture();
+  answer[1].json.cases[0].referenceIds = ['other'];
+  const res = await cli(['source', 'exp', 'run', 'ref:a:2']);
+  assert.equal(errorOf(res).code, 'missing_evidence');
+  assert.equal(res.stdout, '');
+});
+
+test('source respects dataset access denial', async () => {
+  answer = sourceFixture();
+  answer[1] = { status: 403, json: { message: 'Forbidden' } };
+  const res = await cli(['source', 'exp', 'run', 'ref:a:2']);
+  assert.equal(res.code, 1);
+  assert.equal(errorOf(res).status, 403);
+  assert.equal(res.stdout, '');
 });

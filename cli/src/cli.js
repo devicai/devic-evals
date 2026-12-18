@@ -1,4 +1,4 @@
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { CliError, readConfig, request, usageError } from './client.js';
 
 export const HELP = `devic-evals: supervise a Devic Evals experiment from any coding agent
@@ -8,6 +8,7 @@ Usage
   devic-evals launch <idempotencyKey>           < experiment.json
   devic-evals inspect <experimentId>
   devic-evals dataset <datasetId>
+  devic-evals source <experimentId> <runId> <evidenceId> [--full]
   devic-evals claim <experimentId> --owner <name> [--format json|env]
   devic-evals renew <experimentId>
   devic-evals release <experimentId>
@@ -28,6 +29,9 @@ Options
   --timeout <seconds>       Time limit for the request. Default 30
 
 Input and output
+  source     Follow a reply.evidence ID (referenceId:step, starting at 1) to the
+             recorded dataset call and output. --full includes all steps of that
+             reference run. Requires reader or author access, without a lease.
   evidence   {"referenceId"?, "tool"?, "query"?}
   respond    {"verdict", "observation", "replies": [{"id", "output", "evidence"?,
              "assessment"?}], "patch"?} for a turn, or {"value": {...}} for a result
@@ -155,6 +159,11 @@ const COMMANDS = {
     args: ['experimentId'],
     build: ([id]) => ({ path: experiment(id), lease: false }),
   },
+  source: {
+    args: ['experimentId', 'runId', 'evidenceId'],
+    options: { full: { type: 'boolean' } },
+    build: ([id]) => ({ path: experiment(id), lease: false }),
+  },
   dataset: {
     args: ['datasetId'],
     build: ([id]) => ({ path: ['datasets', id], lease: false }),
@@ -252,6 +261,45 @@ function formatLease(lease) {
   );
 }
 
+// Inspect citations after a run without claiming it or changing its read history.
+async function resolveSource(config, snapshot, [, runId, evidenceId], full, timeoutMs) {
+  const run = snapshot.runs.find((r) => r.id === runId);
+  if (!run) throw usageError('Run not found in this experiment');
+  const end = evidenceId.lastIndexOf(':');
+  const referenceId = evidenceId.slice(0, end);
+  const position = Number(evidenceId.slice(end + 1));
+  if (end < 1 || !Number.isSafeInteger(position) || position < 1 ||
+      String(position) !== evidenceId.slice(end + 1)) {
+    throw usageError('Expected referenceId:step with a one-based step number');
+  }
+  const citations = run.turns.flatMap((turn) =>
+    (turn.decision?.replies ?? [])
+      .filter((reply) => reply.evidence?.includes(evidenceId))
+      .map((reply) => ({ turn: turn.seq, callId: reply.id, simulatedOutput: reply.output })),
+  );
+  if (!citations.length) throw usageError('Evidence was not cited in this run');
+  const dataset = await request(config, {
+    path: ['datasets', snapshot.datasetId], lease: false, timeoutMs,
+  });
+  const item = dataset.cases.find((c) => c.id === run.caseId);
+  const reference = dataset.references.find((r) => r.id === referenceId);
+  const recordedStep = reference?.steps[position - 1];
+  if (!item?.referenceIds.includes(referenceId) || !recordedStep) {
+    throw new CliError(3, 'missing_evidence', 'No matching step in the case references');
+  }
+  return {
+    experimentId: snapshot.id, runId, caseId: run.caseId, evidenceId,
+    datasetId: dataset.id, datasetName: dataset.name, referenceId,
+    position, stepCount: reference.steps.length,
+    datasetPath: `/datasets/${encodeURIComponent(dataset.id)}?${new URLSearchParams({ evidence: evidenceId })}`,
+    recordedStep,
+    citations: citations.map((citation) => ({
+      ...citation, sameOutput: isDeepStrictEqual(citation.simulatedOutput, recordedStep.output),
+    })),
+    ...(full ? { reference } : {}),
+  };
+}
+
 async function run({ argv, env, stdin }) {
   const [name, ...rest] = argv;
   if (!name || ['help', '--help', '-h'].includes(name)) return HELP;
@@ -291,10 +339,13 @@ async function run({ argv, env, stdin }) {
     command.check(body);
   }
   const { minimumTimeout = 0, ...options } = command.build(positionals, values, body);
-  const answer = await request(config, {
+  let answer = await request(config, {
     ...options,
     timeoutMs: Math.max(timeout, minimumTimeout) * 1000,
   });
+  if (name === 'source') {
+    answer = await resolveSource(config, answer, positionals, values.full, timeout * 1000);
+  }
   if (name === 'claim' && values.format === 'env') return formatLease(answer);
   return `${JSON.stringify(answer, null, 2)}\n`;
 }
