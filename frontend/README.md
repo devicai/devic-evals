@@ -28,6 +28,16 @@ asks for a key: `synthetic-author-key` or `synthetic-reader-key`.
 `yarn dev` and `yarn preview` read these variables. Do not rename them to `VITE_*`:
 Vite would write the key into the public bundle.
 
+## Follow a simulated reply to its source
+
+In a run's Timeline, select a citation under **Recorded evidence**. Compare the
+recorded arguments and output with the simulated reply. **Same output** refers
+to the JSON value only. Select **View step … in the dataset** to open the
+reference run with that step highlighted. The address preserves the selection
+across reloads. A reference contains the steps saved at dataset creation.
+[CLI source lookup](../cli/README.md#trace-a-simulated-reply-to-the-dataset)
+uses the same citation and requires reader or author access.
+
 ## API keys
 
 There are three ways to connect:

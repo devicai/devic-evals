@@ -32,6 +32,33 @@ Both accept the payloads in [API.md](../API.md). Use a new request ID for each e
 and preserve it on retries. `inspect <experimentId>` and `dataset <datasetId>` read
 snapshots with author or reader access. These commands do not send a lease.
 
+## Trace a simulated reply to the dataset
+
+With a reader or author key, use `inspect` to find the evaluated run ID and the
+citation in `runs[].turns[].decision.replies[].evidence[]`. For example, if it
+contains `orders:west:3`, use the exact ID including its final position.
+
+```bash
+devic-evals inspect "$experiment"
+devic-evals source "$experiment" "$run" 'orders:west:3' --full
+```
+
+`source` reads the experiment and its frozen dataset without a lease. It only
+resolves steps cited in this run and assigned to its case. Each `citations[]`
+item gives the turn, call ID, simulated output and `sameOutput` comparison with
+`recordedStep.output`. A match describes JSON equality, regardless of key order.
+The recorded reference may be a partial or synthetic trace.
+
+- Open `datasetPath` on your Evals frontend to jump to the recorded step.
+- Use `--full` for the whole reference in `reference.steps`. Omit it for a compact response.
+- To follow the ID by hand, read `devic-evals dataset "$datasetId"` with the
+  experiment's `datasetId`. Split on the last colon. Select the reference with
+  ID `orders:west` and its third recorded step, `steps[2]`. Position counts
+  all recorded steps before filtering, independently of the evaluated turn.
+- During live supervision, use `evidence` to read case steps before citing them.
+  This leased search updates the run's evidence history. The read-only `source`
+  command cannot authorize a new citation.
+
 ## Commands
 
 Either type of response may include optional top-level `supervisorUsage` for the event. See [metering](../API.md#metering).

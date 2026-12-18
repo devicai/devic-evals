@@ -1,5 +1,5 @@
-import { Button, Empty, Space, Table, Tabs, Tag } from 'antd';
-import { useNavigate, useParams } from 'react-router';
+import { Alert, Button, Empty, Space, Table, Tabs, Tag } from 'antd';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { getDataset } from '../api';
 import { JsonView } from '../components/evaluation/JsonView';
 import { ReferenceSteps } from '../components/evaluation/ReferenceSteps';
@@ -7,16 +7,20 @@ import { ResourceState } from '../components/evaluation/ResourceState';
 import { PageHeader } from '../components/PageHeader';
 import { useSession } from '../context/SessionContext';
 import { useResource } from '../hooks/useResource';
+import { resolveEvidence } from '../lib/evidence';
 import { formatDate } from '../lib/format';
 
 function DatasetPage() {
   const { datasetId } = useParams();
   const { canWrite } = useSession();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const evidence = params.get('evidence');
   const resource = useResource(`dataset:${datasetId}`, (signal) =>
     getDataset(datasetId, signal),
   );
 
+  const source = resource.data && evidence && resolveEvidence(resource.data, evidence);
   return (
     <div style={{ padding: 10 }}>
       <ResourceState resource={resource}>
@@ -51,6 +55,8 @@ function DatasetPage() {
               }
             />
             <Tabs
+              activeKey={evidence !== null || params.get('tab') === 'references' ? 'references' : 'cases'}
+              onChange={(tab) => setParams(tab === 'references' ? { tab } : {})}
               items={[
                 {
                   key: 'cases',
@@ -110,10 +116,20 @@ function DatasetPage() {
                 {
                   key: 'references',
                   label: `References (${dataset.references.length})`,
-                  children: dataset.references.length ? (
+                  children: evidence !== null && !source ? (
+                    <Alert
+                      type="warning"
+                      message="This step is missing from the dataset"
+                      action={<Button onClick={() => setParams({ tab: 'references' })}>See all references</Button>}
+                    />
+                  ) : dataset.references.length ? (
                     <Space direction="vertical" size={12} style={{ width: '100%' }}>
                       {dataset.references.map((reference) => (
-                        <ReferenceSteps key={reference.id} reference={reference} />
+                        <ReferenceSteps
+                          key={reference.id}
+                          reference={reference}
+                          selectedStep={source && source.reference === reference ? source.position : undefined}
+                        />
                       ))}
                     </Space>
                   ) : (

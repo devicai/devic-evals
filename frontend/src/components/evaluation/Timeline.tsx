@@ -1,3 +1,5 @@
+import { Link } from 'react-router';
+import { evidencePath, resolveEvidence, sameOutput } from '../../lib/evidence';
 import type { ReactNode } from 'react';
 import { Popover, Space, Tag, Typography, theme } from 'antd';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
@@ -70,30 +72,37 @@ function Entry({
   );
 }
 
-/** Step IDs are `<referenceId>:<position>`, where the position starts at 1. */
-function Evidence({ id, dataset }: { id: string; dataset?: Dataset }) {
-  const cut = id.lastIndexOf(':');
-  const step = dataset?.references.find((item) => item.id === id.slice(0, cut))
-    ?.steps[Number(id.slice(cut + 1)) - 1];
-  if (!step) return <Tag>{id}</Tag>;
+function Evidence({ id, dataset, output }: { id: string; dataset?: Dataset; output: unknown }) {
+  const source = dataset && resolveEvidence(dataset, id);
+  if (!source) return <Tag>{id} · {dataset ? 'Step not found' : 'Dataset unavailable'}</Tag>;
+  const { reference, position, step } = source;
+  const matches = sameOutput(step.output, output);
   return (
     <Popover
       trigger="click"
-      title={`${id}: ${step.tool}`}
+      title="Recorded tool response"
       content={
-        <div style={{ width: 440, maxWidth: '80vw' }}>
-          <Text type="secondary">Arguments</Text>
-          <JsonView value={step.args} label="Evidence arguments" maxHeight={140} />
-          <div style={{ marginTop: 8 }}>
-            <Text type="secondary">Output</Text>
+        <div style={{ width: 440, maxWidth: '80vw', overflowWrap: 'anywhere' }}>
+          <div><Text type="secondary">Dataset </Text>{dataset.name}</div>
+          <div><Text type="secondary">Reference run </Text><Text code>{reference.id}</Text></div>
+          <div style={{ marginBottom: 10 }}>
+            Step {position} of {reference.steps.length} · <Text code>{step.tool}</Text>
           </div>
-          <JsonView value={step.output} label="Evidence output" maxHeight={220} />
+          <Text type="secondary">Recorded arguments</Text>
+          <JsonView value={step.args} label="Recorded arguments" maxHeight={140} />
+          <div style={{ marginTop: 8 }}><Text type="secondary">Recorded output</Text></div>
+          <JsonView value={step.output} label="Recorded output" maxHeight={220} />
+          <div style={{ marginTop: 10 }}>
+            <Link className="link" to={evidencePath(dataset.id, id)}>
+              View step {position} in the dataset →
+            </Link>
+          </div>
         </div>
       }
     >
-      <button type="button" className="plain-button">
-        <Tag color="blue" style={{ cursor: 'pointer' }}>
-          {id}
+      <button type="button" className="plain-button" aria-label={`View recorded response ${id}`}>
+        <Tag color="blue" style={{ cursor: 'pointer', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          {id} · {step.tool} · {matches ? 'Same output' : 'Different output'}
         </Tag>
       </button>
     </Popover>
@@ -106,10 +115,10 @@ function SimulatedReply({ reply, dataset }: { reply: Reply; dataset?: Dataset })
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
         <JsonView value={reply.output} label="Simulated reply" />
         <div>
-          <Text type="secondary">Evidence: </Text>
+          <Text type="secondary">Recorded evidence </Text>
           {reply.evidence?.length
             ? reply.evidence.map((id) => (
-                <Evidence key={id} id={id} dataset={dataset} />
+                <Evidence key={id} id={id} dataset={dataset} output={reply.output} />
               ))
             : 'none cited'}
         </div>
