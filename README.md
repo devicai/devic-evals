@@ -19,7 +19,7 @@ node test/demo.mjs
 
 The smoke test writes a synthetic experiment in the local database. A scripted host creates a record and reads it back using the generated ID. A CLI client reads evidence, answers both calls, grades the final message and submits both results. The test verifies costs and state. No model account is required.
 
-Open the [frontend](http://127.0.0.1:5173) and configure the local key in Settings for this tab. The browser uses the same origin for the API, [Swagger](http://127.0.0.1:5173/api/v1/docs) and [Streamable HTTP MCP](http://127.0.0.1:5173/api/v1/mcp). No key is embedded in the build. Stop the services with `docker compose down`. The database volume persists.
+Open the [frontend](http://127.0.0.1:5173) and enter the local key. Select **Remember on this browser** on a trusted device to reuse it across tabs and visits. The browser uses the same origin for the API, [Swagger](http://127.0.0.1:5173/api/v1/docs) and [Streamable HTTP MCP](http://127.0.0.1:5173/api/v1/mcp). No key is embedded in the build. Stop the services with `docker compose down`. The database volume persists.
 
 To supervise manually, run `node examples/demo.mjs` instead of the smoke test. Give the printed experiment ID to an agent with the [supervisor skill](skills/devic-evals-supervisor/SKILL.md) and the CLI environment. The demo host waits up to five minutes per assistant message. The supervisor must finish both grades after the host exits.
 

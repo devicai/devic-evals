@@ -1,5 +1,7 @@
 /** Client for the evaluation protocol. See API.md in the repo root. */
 
+import { createKeyStore } from './lib/keyStore';
+
 export type Json = Record<string, unknown>;
 
 export type ExperimentStatus =
@@ -211,14 +213,7 @@ export interface Page<T> {
 
 export const API_BASE = '/api/v1';
 const TIMEOUT_MS = 30_000;
-const KEY_STORAGE = 'devic-evals-api-key';
-
-/** The key lives in this tab only and is never part of the build. */
-export const apiKey = {
-  get: () => sessionStorage.getItem(KEY_STORAGE) ?? '',
-  set: (value: string) => sessionStorage.setItem(KEY_STORAGE, value),
-  clear: () => sessionStorage.removeItem(KEY_STORAGE),
-};
+export const apiKey = createKeyStore(sessionStorage, localStorage);
 
 export class ApiError extends Error {
   /** HTTP status, or 0 when there was no usable answer. */
@@ -313,8 +308,11 @@ const write = async <T>(path: string, options: Options) =>
 
 const id = encodeURIComponent;
 
-export async function getSession(signal: AbortSignal): Promise<Session> {
-  const { data, headers } = await send('/session', { signal });
+export async function getSession(signal: AbortSignal, candidate?: string): Promise<Session> {
+  const { data, headers } = await send('/session', {
+    signal,
+    headers: candidate ? { 'x-api-key': candidate } : undefined,
+  });
   const session = data as Omit<Session, 'readOnlyProxy'> | undefined;
   if (!Array.isArray(session?.roles)) {
     throw new ApiError('The service did not describe this session.');

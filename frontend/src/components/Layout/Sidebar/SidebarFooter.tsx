@@ -19,7 +19,7 @@ import {
  *   - Kind of access + scope (ellipsis on overflow)
  *   - Up/down chevrons hint indicating a popover
  *   - Popover: access header + menu (Settings, Documentation, Log Out). Log Out
- *     forgets the API key of this tab, so it only appears when there is one.
+ *     forgets the active API key, so it only appears when there is one.
  */
 
 /** This client has no users: the identity is the API key and its scope. */
