@@ -38,6 +38,13 @@ const EXAMPLE: DatasetInput = {
   references: [
     {
       id: 'orders',
+      systemPrompt: 'Look up the requested order before reporting a delivery date.',
+      availableTools: [
+        { name: 'get_order', description: 'Read an order by ID', inputSchema: {
+          type: 'object', properties: { orderId: { type: 'string' } }, required: ['orderId'],
+        } },
+        { name: 'list_orders', description: 'List recent orders' },
+      ],
       steps: [
         {
           tool: 'get_order',

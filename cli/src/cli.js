@@ -29,6 +29,10 @@ Options
   --timeout <seconds>       Time limit for the request. Default 30
 
 Input and output
+  freeze     Each reference can include systemPrompt and availableTools
+             (name, optional description and inputSchema). Omit unknown fields.
+  context    referenceContexts lists historical prompts and available tools
+             for this case. Use the plan for the evaluated agent.
   source     Follow a reply.evidence ID (referenceId:step, starting at 1) to the
              recorded dataset call and output. --full includes all steps of that
              reference run. Requires reader or author access, without a lease.
@@ -292,6 +296,11 @@ async function resolveSource(config, snapshot, [, runId, evidenceId], full, time
     datasetId: dataset.id, datasetName: dataset.name, referenceId,
     position, stepCount: reference.steps.length,
     datasetPath: `/datasets/${encodeURIComponent(dataset.id)}?${new URLSearchParams({ evidence: evidenceId })}`,
+    referenceContext: {
+      id: reference.id,
+      systemPrompt: reference.systemPrompt,
+      availableTools: reference.availableTools,
+    },
     recordedStep,
     citations: citations.map((citation) => ({
       ...citation, sameOutput: isDeepStrictEqual(citation.simulatedOutput, recordedStep.output),

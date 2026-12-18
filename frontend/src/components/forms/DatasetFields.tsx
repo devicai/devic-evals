@@ -1,7 +1,7 @@
 import { Button, Card, Form, Input, Select, type FormInstance } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
-import type { DatasetDraft } from '../../lib/drafts';
+import { toolsProblem, type DatasetDraft } from '../../lib/drafts';
 import { ItemCard, nameRules } from './shared';
 import { ValueInput, valueRule } from './ValueInput';
 
@@ -76,10 +76,10 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
         <Input placeholder="Order support" />
       </Form.Item>
 
-      <Card title="Recorded tool calls" style={{ marginBottom: 12 }}>
+      <Card title="Reference runs" style={{ marginBottom: 12 }}>
         <p style={{ marginTop: 0 }}>
-          Real calls from earlier conversations. The supervisor bases the simulated
-          replies on them. Leave out personal data.
+          Record the instructions and tools that the agent actually received during
+          each run. Remove credentials and personal data.
         </p>
         <Form.List name="references">
           {(fields, { add, remove }) => (
@@ -92,6 +92,36 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                 >
                   <Form.Item label="ID" name={[field.name, 'id']} rules={idRules}>
                     <Input placeholder="orders" />
+                  </Form.Item>
+                  <Form.Item
+                    label="System prompt"
+                    name={[field.name, 'systemPrompt']}
+                    extra="Use the historical instructions. Leave this field untouched if unknown."
+                  >
+                    <Input.TextArea autoSize={{ minRows: 2, maxRows: 8 }} />
+                  </Form.Item>
+                  <Form.Item
+                    label="Available tools (JSON)"
+                    name={[field.name, 'availableTools']}
+                    extra="Include tools that were offered but never called. Leave blank if unknown. Use [] if none were available."
+                    rules={[{
+                      async validator(_, value?: string) {
+                        if (!value?.trim()) return;
+                        let tools: unknown;
+                        try {
+                          tools = JSON.parse(value);
+                        } catch {
+                          throw new Error('Enter a JSON array of tools.');
+                        }
+                        const error = toolsProblem(tools);
+                        if (error) throw new Error(error);
+                      },
+                    }]}
+                  >
+                    <Input.TextArea
+                      autoSize={{ minRows: 2, maxRows: 8 }}
+                      placeholder={'[{"name":"get_order","description":"Look up an order","inputSchema":{"type":"object"}}]'}
+                    />
                   </Form.Item>
                   <Steps reference={field.name} />
                 </ItemCard>

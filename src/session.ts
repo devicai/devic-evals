@@ -33,6 +33,11 @@ export function context(e: Experiment, d: Dataset, r: Run) {
     input: c.input,
     plan: c.plan,
     referenceIds: c.referenceIds,
+    // A snapshot explains the conditions of a reference. Only evidence searches
+    // grant citation rights to its individual recorded steps.
+    referenceContexts: d.references
+      .filter((ref) => c.referenceIds.includes(ref.id))
+      .map(({ id, systemPrompt, availableTools }) => ({ id, systemPrompt, availableTools })),
     instructions: e.instructions ?? '',
     criteria: e.criteria,
     runSchema: e.runSchema,

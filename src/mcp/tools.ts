@@ -90,7 +90,7 @@ export const tools = [
   tool(
     'createDataset',
     'create_dataset',
-    'Freeze cases and authorized reference runs. Record coverage, tool shapes, expectations and simulation policy in each plan.',
+    'Freeze cases and authorized reference runs. Include the historical system prompt and complete offered tool catalog when recorded.',
     true,
     {
       name: id,
@@ -100,6 +100,16 @@ export const tools = [
       references: z.array(
         z.strictObject({
           id,
+          systemPrompt: z.string().optional(),
+          availableTools: z
+            .array(
+              z.strictObject({
+                name: id,
+                description: z.string().optional(),
+                inputSchema: json.optional(),
+              }),
+            )
+            .optional(),
           steps: z.array(z.strictObject({ tool: id, args: z.unknown(), output: z.unknown() })),
         }),
       ),
@@ -240,7 +250,7 @@ export const tools = [
   tool(
     'context',
     'get_run_context',
-    'Read the plan, input, active run history, state, criteria and schemas.',
+    'Read the plan, input, run history, state, criteria, schemas and case-scoped referenceContexts with historical instructions and available tools.',
     false,
     { ...reserved, runId: id },
     (s, a, p) => s.context(a, p.experimentId, p.runId),

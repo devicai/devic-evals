@@ -32,6 +32,19 @@ Both accept the payloads in [API.md](../API.md). Use a new request ID for each e
 and preserve it on retries. `inspect <experimentId>` and `dataset <datasetId>` read
 snapshots with author or reader access. These commands do not send a lease.
 
+## Store and review the original conditions
+
+Before `freeze`, include the effective `systemPrompt` and `availableTools` on
+each reference using the [reference format](../API.md#evidence-and-supervision).
+Capture tools even if unused. Leave the field out if the export lacks the
+catalog. Use `[]` only when the agent had no tools. Keep the evaluated agent's
+own instructions and catalog separate in the case plan's `targetContext`.
+
+During supervision, `devic-evals context "$experiment" "$run"` includes a
+`referenceContexts` array keyed by reference ID. For read-only review,
+`source` returns `referenceContext` alongside the recorded step. A missing
+field means its value was unknown when the dataset was frozen.
+
 ## Trace a simulated reply to the dataset
 
 With a reader or author key, use `inspect` to find the evaluated run ID and the

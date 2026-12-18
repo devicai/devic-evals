@@ -125,3 +125,24 @@ test('usage and sequence validation', () => {
 test('asynchronous validators cannot bypass result validation', () => {
   expect(() => checkValue({ ...s, $async: true }, {})).toThrow('synchronous');
 });
+
+test('historical tools distinguish unknown from no tools and reject invalid catalogs', () => {
+  const freeze = (extra: object) =>
+    dataset({
+      name: 'reference',
+      cases: [{ id: 'one', input: 'test', plan: {}, referenceIds: ['r'] }],
+      references: [{ id: 'r', steps: [], ...extra }],
+    }).references[0];
+  expect(freeze({})).not.toHaveProperty('availableTools');
+  expect(freeze({ availableTools: [] }).availableTools).toEqual([]);
+  expect(freeze({ systemPrompt: '' }).systemPrompt).toBe('');
+  for (const bad of [
+    { systemPrompt: {} },
+    { availableTools: null },
+    { availableTools: [{}] },
+    { availableTools: [{ name: 'a', credentials: {} }] },
+    { availableTools: [{ name: 'a', inputSchema: [] }] },
+    { availableTools: [{ name: 'a' }, { name: 'a' }] },
+  ])
+    expect(() => freeze(bad)).toThrow();
+});

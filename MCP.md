@@ -2,6 +2,13 @@
 
 Use a Streamable HTTP client at `http://127.0.0.1:3100/api/v1/mcp` or the frontend origin at `http://127.0.0.1:5173/api/v1/mcp`. Enable `mcp.enabled: true` in the server configuration. Each POST authenticates independently. No sticky routing or long-lived MCP session is needed. The evaluation session, its state, leases and results persist in MongoDB.
 
+## Reference context
+
+With `create_dataset`, include each reference's historical `systemPrompt` and
+`availableTools` when captured. `get_run_context` returns the case's
+`referenceContexts` to the supervisor. Read steps with `search_evidence`
+before citing them. See the [reference format](API.md#evidence-and-supervision).
+
 ## Connect
 
 1. Open MCP in the frontend and choose a profile or create one as an author. Copy its address, which ends in `/mcp/<profileId>`. Use the default URL to request all tools that the credential allows.

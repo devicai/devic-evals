@@ -13,12 +13,19 @@ export interface Step {
   args: unknown;
   output: unknown;
 }
+export interface Reference {
+  id: string;
+  systemPrompt?: string;
+  /** Omitted means unknown. An empty list means no tools were offered. */
+  availableTools?: { name: string; description?: string; inputSchema?: Json }[];
+  steps: Step[];
+}
 export interface Dataset {
   id: string;
   name: string;
   createdAt: string;
   cases: { id: string; input: unknown; plan: unknown; referenceIds: string[] }[];
-  references: { id: string; steps: Step[] }[];
+  references: Reference[];
 }
 export interface Usage {
   inputTokens: number;
@@ -142,8 +149,26 @@ export function dataset(d: unknown): Dataset {
   const refs = new Set<string>(),
     cases = new Set<string>();
   for (const ref of d.references) {
-    fields(ref, 'id steps');
+    fields(ref, 'id steps systemPrompt availableTools');
     assert(string(ref.id) && !refs.has(ref.id) && Array.isArray(ref.steps), 'Invalid reference');
+    if ('systemPrompt' in ref) {
+      assert(typeof ref.systemPrompt === 'string', 'Expected reference system prompt text');
+    }
+    if ('availableTools' in ref) {
+      assert(Array.isArray(ref.availableTools), 'Expected a list of available tools');
+      const names = new Set<string>();
+      for (const tool of ref.availableTools) {
+        fields(tool, 'name description inputSchema');
+        assert(
+          string(tool.name) &&
+            !names.has(tool.name) &&
+            (!('description' in tool) || typeof tool.description === 'string') &&
+            (!('inputSchema' in tool) || object(tool.inputSchema)),
+          'Invalid or duplicate available tool',
+        );
+        names.add(tool.name);
+      }
+    }
     refs.add(ref.id);
     for (const step of ref.steps) {
       fields(step, 'tool args output');

@@ -162,6 +162,8 @@ export interface DatasetInput {
   }[];
   references: {
     id: string;
+    systemPrompt?: string;
+    availableTools?: { name: string; description?: string; inputSchema?: Json }[];
     steps: { tool: string; args: unknown; output: unknown }[];
   }[];
 }
