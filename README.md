@@ -34,6 +34,16 @@ A runtime can reserve a new run with `POST /experiments/{id}/runs/{run}/start` b
 
 The service runs independently of Devic. This repository contains the host adapter and a scripted host. Connecting an actual runtime, selecting its model and isolating non-tool side effects such as notifications, memory or webhooks are responsibilities of the integrator.
 
+## Evaluate tools that require discovery
+
+Use **Tool catalogs** to freeze an authorized version, try private searches and
+expand individual definitions. Attach its ID to a dataset reference or choose
+a target catalog when launching an experiment. The timeline shows the tools
+visible before each turn and the source of each discovery reply. A supervisor
+can compare an agent's search with other queries without changing the run.
+See the [catalog protocol](API.md#tool-catalogs) and [CLI guide](cli/README.md#tool-catalogs).
+The default ranker runs locally. Any host can implement the discovery controls.
+
 ## Local development
 
 Use Node 24, Yarn Classic and MongoDB on localhost. Copy `config.example.yml` to `config.yml`, then run `yarn install --frozen-lockfile`, `yarn build` and `yarn start:prod`. The standalone configuration listens on loopback with authentication disabled. Export `DATABASE_URI` to change the database. The API index is at [Swagger](http://127.0.0.1:3100/api/v1/docs). See [contributing](CONTRIBUTING.md) for checks.

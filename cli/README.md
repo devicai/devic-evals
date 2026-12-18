@@ -32,6 +32,28 @@ Both accept the payloads in [API.md](../API.md). Use a new request ID for each e
 and preserve it on retries. `inspect <experimentId>` and `dataset <datasetId>` read
 snapshots with author or reader access. These commands do not send a lease.
 
+## Tool catalogs
+
+Use a reader or author key to plan before any run. Authors can register a
+[versioned snapshot](../API.md#tool-catalogs). Put the returned ID on the
+reference as `catalogId` and omit inline `availableTools`. Optionally add
+`"catalog":{"id":"…","mode":"dynamic"}` or select `replay` on launch.
+
+```bash
+devic-evals catalog create < catalog.json
+devic-evals catalog list --page 1 --limit 20
+devic-evals catalog summary "$catalog"
+devic-evals catalog search "$catalog" --query email --limit 5 --page 1
+devic-evals catalog describe "$catalog" find_contact
+devic-evals catalog state "$catalog" --experiment "$experiment" --run "$run" --turn 3
+devic-evals catalog replay "$catalog" --experiment "$experiment" --run "$run" --turn 1
+```
+
+A supervisor-only key needs `EVALS_LEASE_ID` and both `--experiment` and
+`--run` on every lookup. Add `--reference "$reference"` to state or replay
+to read a historical step. State precedes the numbered action. Replay shows
+the actual page. Private searches never load anything or grant evidence IDs.
+
 ## Store and review the original conditions
 
 Before `freeze`, include the effective `systemPrompt` and `availableTools` on

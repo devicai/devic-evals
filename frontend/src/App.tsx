@@ -2,6 +2,7 @@ import { App as AntApp, ConfigProvider, theme } from 'antd';
 import { Navigate, Routes, Route } from 'react-router';
 import AppLayout from './components/Layout/AppLayout';
 import { SessionProvider } from './context/SessionContext';
+import CatalogsPage from './pages/CatalogsPage';
 import DatasetPage from './pages/DatasetPage';
 import DatasetsPage from './pages/DatasetsPage';
 import ExperimentLayout from './pages/ExperimentLayout';
@@ -68,6 +69,7 @@ function App() {
                   <Route index element={<ExperimentPage />} />
                   <Route path="runs/:runId" element={<RunPage />} />
                 </Route>
+                <Route path="catalogs/:catalogId?" element={<CatalogsPage />} />
                 <Route path="datasets" element={<DatasetsPage />} />
                 <Route path="datasets/new" element={<NewDatasetPage />} />
                 <Route path="datasets/:datasetId" element={<DatasetPage />} />

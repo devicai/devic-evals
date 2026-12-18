@@ -17,6 +17,7 @@ import {
   createExperiment,
   getDataset,
   listDatasets,
+  listCatalogs,
   type ApiError,
   type Criterion,
   type ExperimentInput,
@@ -73,6 +74,8 @@ const EXPERIMENT_SCHEMA = {
 interface Draft {
   name: string;
   datasetId?: string;
+  catalogId?: string;
+  catalogMode?: 'dynamic' | 'replay';
   models: string[];
   baseline?: string;
   repetitions: number;
@@ -93,6 +96,9 @@ const schemaRule = {
 const toInput = (draft: Draft): ExperimentInput => ({
   name: draft.name,
   datasetId: draft.datasetId,
+  ...(draft.catalogId
+    ? { catalog: { id: draft.catalogId, mode: draft.catalogMode ?? 'dynamic' } }
+    : {}),
   mode: draft.mode,
   models: orderModels(draft.models, draft.baseline),
   repetitions: draft.repetitions,
@@ -109,6 +115,11 @@ function ExperimentForm() {
   const wanted = useSearchParams()[0].get('dataset') ?? undefined;
   const [form] = Form.useForm<Draft>();
   const datasetId = Form.useWatch('datasetId', form);
+  const [catalogPage, setCatalogPage] = useState(1);
+  const catalogs = useResource('catalogs' + catalogPage, (signal) =>
+    listCatalogs(signal, (catalogPage - 1) * 100),
+  );
+  const catalogId = Form.useWatch('catalogId', form);
   const models = Form.useWatch('models', form) ?? [];
   const baseline = Form.useWatch('baseline', form);
   const repetitions = Form.useWatch('repetitions', form) ?? 0;
@@ -211,6 +222,61 @@ function ExperimentForm() {
             options={options}
           />
         </Form.Item>
+        <Form.Item
+          name="catalogId"
+          label="Tool catalog"
+          extra={
+            <>
+              Leave empty to use the host's available tools.
+              {catalogs.error && <Alert type="warning" message={catalogs.error.message} />}
+              {(catalogPage > 1 || catalogs.data?.pagination.hasMore) && (
+                <div>
+                  <Button
+                    type="link"
+                    disabled={catalogPage === 1}
+                    onClick={() => setCatalogPage((p) => p - 1)}
+                  >
+                    Previous catalogs
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={!catalogs.data?.pagination.hasMore}
+                    onClick={() => setCatalogPage((p) => p + 1)}
+                  >
+                    More catalogs
+                  </Button>
+                </div>
+              )}
+            </>
+          }
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="Host default"
+            loading={catalogs.loading}
+            options={catalogs.data?.data.map((c) => ({
+              value: c.id,
+              label: c.name + ' · ' + c.version.slice(0, 14) + ' · ' + c.totalTools + ' tools',
+            }))}
+          />
+        </Form.Item>
+        {catalogId && (
+          <Form.Item
+            name="catalogMode"
+            label="Discovery"
+            initialValue="dynamic"
+            extra="Replay uses matching recorded searches. A new search is recomputed from the frozen catalog."
+          >
+            <Radio.Group
+              options={[
+                { value: 'dynamic', label: 'Dynamic' },
+                { value: 'replay', label: 'Replay' },
+              ]}
+            />
+          </Form.Item>
+        )}
         {(datasets.error ?? chosen.error) && (
           <Alert
             type="error"
@@ -219,10 +285,7 @@ function ExperimentForm() {
             message="Could not load the dataset"
             description={(datasets.error ?? chosen.error).message}
             action={
-              <Button
-                size="small"
-                onClick={datasets.error ? datasets.reload : chosen.reload}
-              >
+              <Button size="small" onClick={datasets.error ? datasets.reload : chosen.reload}>
                 Retry
               </Button>
             }
@@ -331,15 +394,10 @@ function ExperimentForm() {
 
       <Card title="Format of the results" style={{ marginBottom: 12 }}>
         <p style={{ marginTop: 0 }}>
-          The supervisor fills in these fields. They are JSON Schemas, and the ones
-          suggested here are enough to start.
+          The supervisor fills in these fields. They are JSON Schemas, and the ones suggested here
+          are enough to start.
         </p>
-        <Form.Item
-          label="Result of each run"
-          name="runSchema"
-          rules={[schemaRule]}
-          required
-        >
+        <Form.Item label="Result of each run" name="runSchema" rules={[schemaRule]} required>
           <Input.TextArea
             className="code-input"
             spellCheck={false}

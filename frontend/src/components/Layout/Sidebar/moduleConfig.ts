@@ -1,6 +1,7 @@
 import { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
   faDatabase,
+  faBookOpen,
   faFlask,
   faPlug,
   faVials,
@@ -59,6 +60,7 @@ export const MODULE_CONFIG: ModuleConfig = {
       icon: faDatabase,
       path: '/datasets',
     },
+    { key: 'catalogs', label: 'Tool catalogs', icon: faBookOpen, path: '/catalogs' },
     { key: 'mcp', label: 'MCP', icon: faPlug, path: '/mcp' },
   ],
 };

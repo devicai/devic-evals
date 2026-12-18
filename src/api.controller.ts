@@ -36,6 +36,31 @@ export class ApiController {
       internalEnabled: !!this.cfg.supervisor?.enabled,
     };
   }
+  @Access(...permissions.createCatalog)
+  @Input('createCatalog')
+  @Post('catalogs')
+  createCatalog(@Caller() a: Actor, @Body() body: unknown) {
+    return this.evaluations.createCatalog(a, body);
+  }
+  @Access(...permissions.catalogs)
+  @Get('catalogs')
+  catalogs(@Caller() a: Actor, @Query('limit') limit?: string, @Query('offset') offset?: string) {
+    return this.evaluations.catalogs(a, limit, offset);
+  }
+  @Access(...permissions.queryCatalog)
+  @LeaseHeader(false)
+  @Input('queryCatalog', 'query')
+  @HttpCode(200)
+  @Post('catalogs/:id/query')
+  queryCatalog(@Caller() a: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.evaluations.queryCatalog(a, id, body);
+  }
+  @Access(...permissions.hostCatalog)
+  @Get('experiments/:id/runs/:run/catalog')
+  hostCatalog(@Caller() a: Actor, @Param('id') id: string, @Param('run') run: string) {
+    return this.evaluations.hostCatalog(a, id, run);
+  }
+
   @Access(...permissions.createDataset)
   @Input('createDataset')
   @Post('datasets')

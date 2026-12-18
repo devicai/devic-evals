@@ -10,9 +10,89 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
 - POST /cancel stops further work.
 
+## Tool catalogs
+
+Authors can `POST /catalogs` with an immutable snapshot. The returned summary
+includes a scoped ID, tool count, initial names, groups (up to 30) and version.
+Identical submissions in the same scope reuse the ID. Use the ID for all links.
+Keep credentials, transport settings and private reasoning out of definitions.
+
+```json
+{
+  "name": "Directory",
+  "version": "v1",
+  "initiallyLoaded": [],
+  "tools": [{
+    "name": "find_contact",
+    "group": "Directory",
+    "description": "Find a contact by email",
+    "inputSchema": {"type":"object","required":["email"]}
+  }]
+}
+```
+
+Authors and readers can plan before launching. Use `GET /catalogs?offset=0&limit=20`
+for summaries and `POST /catalogs/:id/query` for private lookups. A supervisor-only
+key needs a live `x-evals-lease` and both `experimentId` and `runId` in the body
+for every lookup. It can access only the target, run and assigned reference catalogs.
+All five operations leave the executor and the evidence read list unchanged.
+
+| Body fields | Result |
+|---|---|
+| `{"op":"summary"}` | Snapshot metadata |
+| `{"op":"search","query":"email","page":1,"limit":5}` | Ranked names, groups and short descriptions. Limit 1–25, default 10. Empty query browses the index |
+| `{"op":"describe","names":["find_contact"]}` | Definitions for 1–10 exact names |
+| `{"op":"state","experimentId":"…","runId":"…","turn":3}` | Loaded and discovered names immediately **before** turn 3 |
+| `{"op":"replay","experimentId":"…","runId":"…","turn":1}` | Actual search arguments, names, source and output at turn 1. Returns 404 if missing |
+
+For state and replay, add `referenceId` to interpret the number as a one-based
+reference step. A reference can carry `catalogId` in place of inline `availableTools`.
+On each reference step, keep the exact args and output and optionally include
+`control: {kind:"search"|"load"|"remove", names:string[], source:"recorded"|"native"|"recomputed"}`.
+Use the names actually returned, admitted or removed. Missing captures cannot establish
+the tool set. A state inferred from control history is only as complete as that history.
+
+An experiment can select `catalog: {id, mode:"replay"|"dynamic"}`. The host reads
+the selection with the run input. Only the host can fetch the full selected snapshot
+at `GET /experiments/:id/runs/:runId/catalog`. Replay supplies recorded search pages
+from the matching reference named by `case.plan.replayReferenceId` or the sole
+matching reference. An ambiguous reference supplies no pages. The host checks
+authorization and exact query and pagination before reuse. Label any fresh fallback
+`recomputed`. Dynamic runs use the host's discovery logic. Neither mode enables
+business calls. An unbound host can register its own snapshot and attach its
+ID to the turn.
+
+Send `catalogId` and `visibleTools` (names in the model request) on each turn.
+A host-resolved call uses the step control shape plus `control.output`. Supervisors
+still grade it and reply with `output:null`. The service preserves the authoritative
+control output. Only business outputs come from the supervisor. The internal
+supervisor can request `{"catalogQuery":{"id":"…","op":"search","query":"email"}}`
+or any other lookup during a turn or run grade. The six lookups per event are
+shared with evidence reads. Lookup results expire after that event.
+
+### Optional ranking provider
+
+Default `local` ranks words in names, groups and descriptions. Set a snapshot's
+`provider` to an administrator-defined alias for alternative ranking.
+
+```yaml
+catalogProviders:
+  directory:
+    endpoint: https://rank.example.invalid/tools
+    apiKey: ${CATALOG_RANK_KEY}
+    auth: api-key
+```
+
+Use a trusted HTTPS endpoint (loopback HTTP for development). It receives
+`POST` with `x-api-key` by default or `Authorization: Bearer` for `auth: bearer`, plus `{scope,catalogId,query,tools:[{name,group?,description?}]}`.
+The compact index includes descriptions up to 600 characters. It excludes
+schemas and history. The provider returns `{names:string[]}` or `{data:{names:string[]}}`.
+Unknown names, redirects and failed requests fail the lookup. A provider may
+bill for ranking. Its results are fresh searches and cannot prove past visibility.
+
 ## Host API
 
-- GET /runs/:runId/input returns only the initial input and model. The host keeps its original prompt and tools.
+- GET /runs/:runId/input returns the initial input, model and optional catalog selection. The host keeps its original prompt and tools.
 - POST /runs/:runId/turns appends one turn with a stable id, integer seq starting at 1, text, calls, final and optional usage. Include every assistant message. A terminal turn has no calls.
 - GET /runs/:runId/turns/:turnId/output returns `{ready:false}` or `{ready:true,replies:[{id,output}]}`. Wait until ready, never fall back to real tools. Only deliver replies to the executor.
 

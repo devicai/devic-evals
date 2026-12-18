@@ -33,11 +33,17 @@ export function context(e: Experiment, d: Dataset, r: Run) {
     input: c.input,
     plan: c.plan,
     referenceIds: c.referenceIds,
+    catalog: e.catalog,
     // A snapshot explains the conditions of a reference. Only evidence searches
     // grant citation rights to its individual recorded steps.
     referenceContexts: d.references
       .filter((ref) => c.referenceIds.includes(ref.id))
-      .map(({ id, systemPrompt, availableTools }) => ({ id, systemPrompt, availableTools })),
+      .map(({ id, systemPrompt, availableTools, catalogId }) => ({
+        id,
+        systemPrompt,
+        availableTools,
+        catalogId,
+      })),
     instructions: e.instructions ?? '',
     criteria: e.criteria,
     runSchema: e.runSchema,
@@ -148,6 +154,23 @@ export function respond(e: Experiment, id: string, body: unknown, author: string
   if (!r && e.resultEvent !== id) throw new NotFoundException('Event not found');
   const scope = r?.id ?? 'experiment';
   const result = e.results.find((x) => x.scope === scope);
+  // The host resolved control calls. A supervisor evaluates them but cannot
+  // substitute another search result or grant access to a tool.
+  if (
+    t?.calls.some((c) => c.control) &&
+    typeof body === 'object' &&
+    body &&
+    'replies' in body &&
+    Array.isArray(body.replies)
+  ) {
+    body = {
+      ...body,
+      replies: body.replies.map((rep) => {
+        const control = t.calls.find((c) => c.id === rep?.id)?.control;
+        return control ? { ...rep, output: control.output } : rep;
+      }),
+    };
+  }
   const previous = t ? t.decision : result ? { value: result.value } : undefined;
   if (previous) {
     conflict(isDeepStrictEqual(body, previous), 'Event already resolved differently');
@@ -203,6 +226,7 @@ export function view(e: Experiment) {
   const details = { ...e };
   delete details.lease;
   delete details.jobId;
+  delete details.catalogLookups;
   return details;
 }
 export function output(r: Run, id: string) {

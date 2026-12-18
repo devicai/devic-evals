@@ -1,3 +1,4 @@
+import { catalogInput, catalogQuery, control, binding } from '../catalog';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { Actor } from '../access';
@@ -19,7 +20,7 @@ const usage = z.strictObject({
   costUsd: z.number(),
   latencyMs: z.number(),
 });
-const call = z.strictObject({ id, tool: id, args: z.unknown() });
+const call = z.strictObject({ id, tool: id, args: z.unknown(), control: control.optional() });
 const reply = z.strictObject({
   id,
   output: z.unknown(),
@@ -72,6 +73,30 @@ function tool<T extends z.ZodRawShape>(
 
 export const tools = [
   tool(
+    'catalogs',
+    'list_catalogs',
+    'List frozen tool catalogs without definitions.',
+    false,
+    page,
+    (s, a, p) => s.catalogs(a, String(p.limit ?? 20), String(p.offset ?? 0)),
+  ),
+  tool(
+    'createCatalog',
+    'create_catalog',
+    'Freeze a versioned tool catalog. No tools execute.',
+    true,
+    catalogInput.shape,
+    (s, a, p) => s.createCatalog(a, p),
+  ),
+  tool(
+    'queryCatalog',
+    'query_catalog',
+    'Inspect a summary, search, describe selected schemas, or read state and replay searches at a turn. A supervisor must supply a lease plus experimentId and runId in query.',
+    false,
+    { catalogId: id, query: catalogQuery, leaseId: id.optional() },
+    (s, a, p) => s.queryCatalog(a, p.catalogId, p.query),
+  ),
+  tool(
     'datasets',
     'list_datasets',
     'List immutable datasets in this workspace.',
@@ -100,6 +125,7 @@ export const tools = [
       references: z.array(
         z.strictObject({
           id,
+          catalogId: id.optional(),
           systemPrompt: z.string().optional(),
           availableTools: z
             .array(
@@ -110,7 +136,14 @@ export const tools = [
               }),
             )
             .optional(),
-          steps: z.array(z.strictObject({ tool: id, args: z.unknown(), output: z.unknown() })),
+          steps: z.array(
+            z.strictObject({
+              tool: id,
+              args: z.unknown(),
+              output: z.unknown(),
+              control: control.omit({ output: true }).optional(),
+            }),
+          ),
         }),
       ),
     },
@@ -141,6 +174,7 @@ export const tools = [
       idempotencyKey: id,
       name: id,
       datasetId: id,
+      catalog: binding.optional(),
       models: z.array(id),
       mode: z.enum(['internal', 'external']),
       repetitions: z.number().int().positive(),
@@ -202,6 +236,8 @@ export const tools = [
     {
       ...run,
       turn: z.strictObject({
+        catalogId: id.optional(),
+        visibleTools: z.array(id).optional(),
         id,
         seq: z.number().int(),
         text: z.string(),

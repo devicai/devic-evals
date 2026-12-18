@@ -30,7 +30,7 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
   const sections = MODULE_CONFIG.sections.filter(({ key }) =>
     key === 'mcp'
       ? session?.mcpEnabled
-      : key !== 'datasets' || !session || canRead,
+      : !['datasets', 'catalogs'].includes(key) || !session || canRead,
   );
 
   const textColor = '#B3B3B3';
@@ -39,16 +39,10 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
 
   const allChildItems: MenuItem[] = sections.map((section) => ({
     key: `${MODULE_CONFIG.name.toLowerCase()}-${section.key}`,
-    icon: (
-      <FontAwesomeIcon
-        icon={section.icon}
-        style={{ fontSize: 13, color: subtleColor }}
-      />
-    ),
+    icon: <FontAwesomeIcon icon={section.icon} style={{ fontSize: 13, color: subtleColor }} />,
     label: section.disabled ? (
       <span style={{ color: subtleColor }}>
-        {section.label}{' '}
-        <span style={{ fontSize: 11, fontStyle: 'italic' }}>(coming soon)</span>
+        {section.label} <span style={{ fontSize: 11, fontStyle: 'italic' }}>(coming soon)</span>
       </span>
     ) : (
       section.label
@@ -72,10 +66,7 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
     {
       key: rootKey,
       icon: (
-        <FontAwesomeIcon
-          icon={MODULE_CONFIG.icon}
-          style={{ fontSize: 16, color: textColor }}
-        />
+        <FontAwesomeIcon icon={MODULE_CONFIG.icon} style={{ fontSize: 16, color: textColor }} />
       ),
       label: (
         <span

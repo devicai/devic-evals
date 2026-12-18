@@ -5,8 +5,8 @@ description: Supervise a Devic Evals experiment as the external evaluator, using
 
 # Supervise a Devic Evals experiment
 
-An assistant is being tested on a set of cases. Its tools are not real: you answer
-each tool call with a simulated reply, judge each turn and write the results. The
+An assistant is being tested on a set of cases. Simulate each business
+call, assess host-resolved discovery controls, judge each turn and write the results. The
 service stores everything, so another session can continue your work.
 
 You need the `devic-evals` command. If it is not installed and
@@ -37,6 +37,58 @@ identifier only as the tool's `leaseId` argument. Never put it in the simulated
 output, a grade, a transcript or a message. Respect the configured profile and
 tenant. Do not select another endpoint to get around a denied operation.
 
+## Plan and grade discovery
+
+When the agent must search for tools and load them, check the exact catalog
+version before designing cases. Use an author or reader key for planning.
+Get IDs with `devic-evals catalog list`. If needed, freeze an authorized
+export with `devic-evals catalog create < catalog.json` using the
+[catalog format](../../API.md#tool-catalogs). Use `catalogId` on each reference
+in place of `availableTools`. Capture the initially loaded names and each
+search, load or removal as a step with exact args, output and `control`.
+Mark synthetic fixtures explicitly. Never backfill a historical version from
+the current configuration unless the original version is verified.
+
+```bash
+devic-evals catalog summary "$catalog"
+devic-evals catalog search "$catalog" --query "email" --limit 5
+devic-evals catalog describe "$catalog" find_contact
+```
+
+Try the original query and one or two relevant alternatives, including the
+language of the registered definitions. Check pagination. Fetch schemas only
+for plausible candidates. Record useful comparisons in the plan. To test
+a fixed version set `catalog: {id, mode:"replay"}` at launch and identify
+the matching reference in `case.plan.replayReferenceId` if several match.
+Use `dynamic` for fresh host discovery. Leave the selection out to use the
+host's current configuration. Never include a large index in the prompt.
+
+During supervision take the ID from `referenceContexts[].catalogId`, the target
+`catalog.id` or the run turn. Keep versions separate. With a supervisor key,
+supply the active lease through the environment and add the two scope flags
+to every lookup. With MCP use `query_catalog` as described in the MCP guide.
+
+```bash
+devic-evals catalog replay "$catalog" --experiment "$experiment" --run "$run" --turn 1
+devic-evals catalog state "$catalog" --experiment "$experiment" --run "$run" --turn 3
+devic-evals catalog search "$catalog" --experiment "$experiment" --run "$run" --query "email" --limit 5
+```
+
+Add `--reference "$reference"` to replay or state to inspect an original
+step. Numbering starts at one. State is measured before the action.
+Prefer the host's `visibleTools` for the actual model request. Discovery
+does not load a tool. A successful load can affect the next turn. Distinguish
+a poor query, an inadequate ranking, a missed result on a visible page,
+an omitted load, a tool outside the catalog and invalid arguments. Check
+the case instructions before judging any of these. Report uncertainty when
+coverage or permissions are unclear. A fresh private search is a comparison,
+never proof of what the agent saw. Only evidence reads grant citation IDs.
+
+For every call containing `control`, inspect `control.output` and grade the
+action as usual. Reply with that call ID and `output:null`. The host owns the
+actual response. Never invent a successful discovery or load. Continue to
+simulate business calls in the same event.
+
 ## Trace a simulated reply to its recorded source
 
 For an audit, use read-only access. Skip experiment creation, claiming and grading.
@@ -53,7 +105,8 @@ For an audit, use read-only access. Skip experiment creation, claiming and gradi
    ```
 
    Check `referenceContext.systemPrompt` and `referenceContext.availableTools`
-   for the historical constraints and alternatives at that time.
+   for the historical constraints and alternatives at that time. For a
+   `referenceContext.catalogId`, use the catalog commands above.
    Read `recordedStep.tool`, `args` and `output`, and check the surrounding
    `reference.steps` in order. Match `citations[]` by turn and call ID. Explain
    differences between the recorded and simulated outputs in terms of the request
@@ -92,7 +145,7 @@ authorized environment and minimize the fields you export.
    and tools, known external events and allowed state changes. Choose complementary
    reference runs and respect any requested minimum. Reference outputs are examples.
    Preserve a stable source execution ID as the reference ID when authorized.
-   Store each reference's original effective `systemPrompt` as text and
+   For a small static tool set, store each reference's original effective `systemPrompt` as text and
    `availableTools` as the complete catalog offered to the model. Include unused
    alternatives. For a function definition use `name`, `description` and the
    parameters object as `inputSchema`. Strip credentials, headers, connection

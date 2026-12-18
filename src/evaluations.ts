@@ -1,3 +1,12 @@
+import {
+  catalogQuery,
+  freezeCatalog,
+  inspectCatalog,
+  parse,
+  replayPages,
+  summary,
+  type BoundRun,
+} from './catalog';
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
@@ -32,6 +41,10 @@ import {
 } from './session';
 
 export const permissions = {
+  createCatalog: ['author'],
+  catalogs: ['author', 'reader'],
+  queryCatalog: ['author', 'reader', 'supervisor'],
+  hostCatalog: ['host'],
   createDataset: ['author'],
   datasets: ['author', 'reader'],
   dataset: ['author', 'reader'],
@@ -63,8 +76,45 @@ export class Evaluations {
     return (this.cfg.leaseSeconds ?? 120) * 1000;
   }
 
-  createDataset(a: Actor, body: unknown) {
-    return this.db.create('datasets', a.scope, dataset(body));
+  async createCatalog(a: Actor, body: unknown) {
+    const c = freezeCatalog(a.scope, body, this.cfg);
+    return summary(await this.db.create('catalogs', a.scope, c));
+  }
+  catalogs(a: Actor, limit = '20', offset = '0') {
+    return this.db.list('catalogs', a.scope, +limit, +offset);
+  }
+  async queryCatalog(a: Actor, id: string, body: unknown) {
+    const q = parse(catalogQuery, body);
+    const needsLease = !a.roles.includes('author') && !a.roles.includes('reader');
+    let bound: BoundRun | undefined;
+    if (q.experimentId || q.runId || needsLease) {
+      assert(q.experimentId && q.runId, 'Specify experimentId and runId');
+      const e = await this.db.getExperiment(a.scope, q.experimentId);
+      if (needsLease) lease(e, a.name, a.lease);
+      bound = { e, r: findRun(e, q.runId), d: await this.db.getDataset(a.scope, e.datasetId) };
+    }
+    return inspectCatalog(await this.db.getCatalog(a.scope, id), q, a.scope, this.cfg, bound);
+  }
+  async hostCatalog(a: Actor, id: string, run: string) {
+    const e = await this.db.getExperiment(a.scope, id);
+    active(e);
+    const r = findRun(e, run);
+    assert(e.catalog, 'No catalog configured');
+    const c = await this.db.getCatalog(a.scope, e.catalog.id);
+    const d = await this.db.getDataset(a.scope, e.datasetId);
+    return {
+      id: c.id,
+      mode: e.catalog.mode,
+      tools: c.tools,
+      initiallyLoaded: c.initiallyLoaded,
+      searches: e.catalog.mode === 'replay' ? replayPages(c, { d, e, r }) : [],
+    };
+  }
+  async createDataset(a: Actor, body: unknown) {
+    const d = dataset(body);
+    for (const id of new Set(d.references.map((r) => r.catalogId)))
+      if (id) await this.db.getCatalog(a.scope, id);
+    return this.db.create('datasets', a.scope, d);
   }
   datasets(a: Actor, limit = '20', offset = '0') {
     return this.db.list('datasets', a.scope, +limit, +offset);
@@ -81,6 +131,7 @@ export class Evaluations {
     );
     const d = await this.db.getDataset(a.scope, body.datasetId);
     const e = experiment(body, d, launchId(a.scope, token));
+    if (e.catalog) await this.db.getCatalog(a.scope, e.catalog.id);
     assert(
       e.mode === 'external' || this.cfg.supervisor?.enabled,
       'Internal supervisor is disabled',
@@ -114,7 +165,11 @@ export class Evaluations {
     active(e);
     const r = findRun(e, run);
     const d = await this.db.getDataset(a.scope, e.datasetId);
-    return { input: context(e, d, r).input, model: r.model };
+    return {
+      input: context(e, d, r).input,
+      model: r.model,
+      ...(e.catalog ? { catalog: e.catalog } : {}),
+    };
   }
   // Bind once, under the same optimistic lock as turn submission. The host
   // supplies a random capability per invocation, never exposed in the trace.
@@ -150,12 +205,16 @@ export class Evaluations {
     });
   }
 
-  submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
+  async submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
+    if (body && typeof body === 'object' && 'catalogId' in body && string(body.catalogId))
+      await this.db.getCatalog(a.scope, body.catalogId);
     return this.db.change(a.scope, id, (e) => {
       const r = findRun(e, run);
       if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
         throw new ForbiddenException('Reserved for another host');
       const t = turn(r, body);
+      if (e.catalog && t.catalogId)
+        conflict(t.catalogId === e.catalog.id, 'Different catalog version');
       return { id: t.id, seq: t.seq };
     });
   }

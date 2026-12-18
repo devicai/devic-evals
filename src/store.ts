@@ -11,7 +11,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { Dataset, Experiment, assert, conflict } from './domain';
 
 export type Scope = Record<string, string>;
-type Kind = 'datasets' | 'experiments';
+import type { Catalog } from './catalog';
+type Kind = 'datasets' | 'experiments' | 'catalogs';
 interface Entry {
   _id: string;
   kind: Kind;
@@ -47,7 +48,7 @@ export function launchId(scope: Scope, token: string) {
     .update(JSON.stringify([key(scope), token]))
     .digest('hex');
 }
-function contents(v: Dataset | Experiment) {
+function contents(v: Dataset | Experiment | Catalog) {
   const payload = JSON.stringify(v);
   if (Buffer.byteLength(payload) > 12 * 1024 * 1024)
     throw new PayloadTooLargeException('Snapshot exceeds 12 MiB. Split this experiment.');
@@ -66,7 +67,7 @@ function contents(v: Dataset | Experiment) {
 @Injectable()
 export class Store {
   constructor(@InjectModel('Entry') private readonly entries: Model<Entry>) {}
-  async create<T extends Dataset | Experiment>(kind: Kind, s: Scope, value: T) {
+  async create<T extends Dataset | Experiment | Catalog>(kind: Kind, s: Scope, value: T) {
     try {
       await this.entries.create({
         ...s,
@@ -79,11 +80,14 @@ export class Store {
       });
       return value;
     } catch (error) {
+      if (kind === 'catalogs' && (error as { code?: number }).code === 11000)
+        return (await this.getCatalog(s, value.id)) as T;
       if ((error as { code?: number }).code !== 11000 || kind !== 'experiments') throw error;
       const current = await this.getExperiment(s, value.id);
       for (const k of [
         'name',
         'datasetId',
+        'catalog',
         'mode',
         'models',
         'repetitions',
@@ -124,9 +128,11 @@ export class Store {
         id: x.id,
         name: x.name,
         createdAt: x.createdAt,
-        ...(kind === 'datasets'
-          ? { cases: x.cases.length, references: x.references.length }
-          : { mode: x.mode, status: x.status, models: x.models, datasetId: x.datasetId }),
+        ...(kind === 'catalogs'
+          ? { version: x.version, totalTools: x.tools.length, provider: x.provider ?? 'local' }
+          : kind === 'datasets'
+            ? { cases: x.cases.length, references: x.references.length }
+            : { mode: x.mode, status: x.status, models: x.models, datasetId: x.datasetId }),
       });
     }
     return { data, pagination: { total, offset, limit, hasMore: offset + data.length < total } };
@@ -135,6 +141,9 @@ export class Store {
     const entry = await this.entries.findOne({ _id: id, scope: key(s), kind }).lean();
     if (!entry) throw new NotFoundException('Resource not found');
     return entry;
+  }
+  async getCatalog(s: Scope, id: string): Promise<Catalog> {
+    return JSON.parse((await this.find('catalogs', s, id)).payload);
   }
   async getDataset(s: Scope, id: string): Promise<Dataset> {
     return JSON.parse((await this.find('datasets', s, id)).payload);

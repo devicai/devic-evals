@@ -3,17 +3,20 @@ import {
   ConflictException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { binding, control, parse, type Binding, type Control } from './catalog';
 import Ajv, { ValidateFunction } from 'ajv/dist/2020';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 export type Json = Record<string, unknown>;
 export interface Step {
+  control?: Omit<Control, 'output'>;
   tool: string;
   args: unknown;
   output: unknown;
 }
 export interface Reference {
+  catalogId?: string;
   id: string;
   systemPrompt?: string;
   /** Omitted means unknown. An empty list means no tools were offered. */
@@ -35,10 +38,12 @@ export interface Usage {
   latencyMs: number;
 }
 export interface Turn {
+  catalogId?: string;
+  visibleTools?: string[];
   id: string;
   seq: number;
   text: string;
-  calls: { id: string; tool: string; args: unknown }[];
+  calls: { id: string; tool: string; args: unknown; control?: Control }[];
   final: boolean;
   usage?: Usage;
   eventId: string;
@@ -93,6 +98,7 @@ export interface Rule {
   severity?: 'warn' | 'block';
 }
 export interface Plan {
+  catalog?: Binding;
   name: string;
   datasetId: string;
   models: string[];
@@ -123,6 +129,7 @@ export interface Experiment extends Plan {
   failures: number;
   jobId?: string;
   lookups?: number;
+  catalogLookups?: unknown[];
   retryAfter?: number;
 }
 export const now = () => new Date().toISOString();
@@ -159,7 +166,12 @@ export function dataset(d: unknown): Dataset {
   const refs = new Set<string>(),
     cases = new Set<string>();
   for (const ref of d.references) {
-    fields(ref, 'id steps systemPrompt availableTools');
+    fields(ref, 'id steps systemPrompt availableTools catalogId');
+    if (ref.catalogId !== undefined)
+      assert(
+        string(ref.catalogId) && ref.availableTools === undefined,
+        'Use a catalog ID or inline tools',
+      );
     assert(string(ref.id) && !refs.has(ref.id) && Array.isArray(ref.steps), 'Invalid reference');
     if ('systemPrompt' in ref) {
       assert(typeof ref.systemPrompt === 'string', 'Expected reference system prompt text');
@@ -181,7 +193,8 @@ export function dataset(d: unknown): Dataset {
     }
     refs.add(ref.id);
     for (const step of ref.steps) {
-      fields(step, 'tool args output');
+      fields(step, 'tool args output control');
+      if (step.control !== undefined) parse(control.omit({ output: true }), step.control);
       assert(string(step.tool) && 'args' in step && 'output' in step, 'Missing reference data');
     }
   }
@@ -234,8 +247,9 @@ const ops: Record<string, (x: number, y: number) => boolean> = {
 export function experiment(p: unknown, d: Dataset, id: string): Experiment {
   fields(
     p,
-    'name datasetId models repetitions mode runSchema experimentSchema criteria instructions',
+    'name datasetId models repetitions mode runSchema experimentSchema criteria instructions catalog',
   );
+  if (p.catalog !== undefined) parse(binding, p.catalog);
   assert(
     string(p.name) &&
       p.datasetId === d.id &&
@@ -327,7 +341,9 @@ export function validateUsage(u: unknown): asserts u is Usage {
   );
 }
 export function turn(run: Run, x: unknown): Turn {
-  fields(x, 'id seq text calls final usage');
+  fields(x, 'id seq text calls final usage visibleTools catalogId');
+  if (x.visibleTools !== undefined) assert(unique(x.visibleTools), 'Invalid visible tools');
+  if (x.catalogId !== undefined) assert(string(x.catalogId), 'Invalid catalog ID');
   assert(
     string(x.id) &&
       typeof x.text === 'string' &&
@@ -339,7 +355,8 @@ export function turn(run: Run, x: unknown): Turn {
     'Invalid assistant message',
   );
   for (const c of x.calls) {
-    fields(c, 'id tool args');
+    fields(c, 'id tool args control');
+    if (c.control !== undefined) parse(control, c.control);
     assert(string(c.id) && string(c.tool) && 'args' in c, 'Invalid call');
   }
   assert(unique(x.calls.map((c) => c.id)), 'Duplicate call ID');
@@ -351,7 +368,19 @@ export function turn(run: Run, x: unknown): Turn {
   if (prev) {
     const { id, seq, text, calls, final, usage } = prev;
     conflict(
-      isDeepStrictEqual({ id, seq, text, calls, final, ...(usage ? { usage } : {}) }, x),
+      isDeepStrictEqual(
+        {
+          id,
+          seq,
+          text,
+          calls,
+          final,
+          ...(usage ? { usage } : {}),
+          ...(prev.visibleTools ? { visibleTools: prev.visibleTools } : {}),
+          ...(prev.catalogId ? { catalogId: prev.catalogId } : {}),
+        },
+        x,
+      ),
       'Turn ID reused with different content',
     );
     return prev;

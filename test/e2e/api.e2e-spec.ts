@@ -18,6 +18,7 @@ jest.setTimeout(30000);
 const dir = mkdtempSync(join(tmpdir(), 'evals-test-')),
   key = randomUUID(),
   host = randomUUID(),
+  supervisorKey = randomUUID(),
   pinned = randomUUID();
 let app: INestApplication, base: string, provider: Server;
 const schema = {
@@ -67,6 +68,7 @@ const decision = { verdict: 'pass', observation: 'OK', replies: [] };
 const result = { value: { ok: true } };
 const packets: string[] = [];
 const contexts: unknown[] = [];
+const catalogPackets: string[] = [];
 beforeAll(async () => {
   provider = createServer(async (req, res) => {
     let raw = '';
@@ -74,12 +76,20 @@ beforeAll(async () => {
     const packet = JSON.parse(JSON.parse(raw).messages[1].content);
     packets.push(packet.event.kind);
     contexts.push(packet.referenceContexts);
+    const id = packet.catalog?.id;
+    if (id) catalogPackets.push(JSON.stringify(packet));
     const answer =
       packet.event.kind !== 'turn'
         ? result
-        : packet.steps.length
-          ? decision
-          : { search: { referenceId: 'a' } };
+        : id
+          ? !packet.catalogLookups
+            ? { catalogQuery: { id, op: 'search', query: 'contact' } }
+            : packet.catalogLookups.length === 1
+              ? { catalogQuery: { id, op: 'describe', names: ['find_contact'] } }
+              : decision
+          : packet.steps.length
+            ? decision
+            : { search: { referenceId: 'a' } };
     res.end(
       JSON.stringify({
         choices: [{ message: { content: JSON.stringify(answer) } }],
@@ -126,6 +136,12 @@ beforeAll(async () => {
             key,
             trustedScopeHeaders: true,
             roles: ['author', 'reader', 'supervisor', 'host'],
+          },
+          {
+            name: 'observer',
+            key: supervisorKey,
+            trustedScopeHeaders: true,
+            roles: ['supervisor'],
           },
           { name: 'host', key: host, trustedScopeHeaders: true, roles: ['host'] },
           { name: 'pinned', key: pinned, roles: ['reader'], scope: { clientUID: 'a' } },
@@ -406,7 +422,7 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
   await api(resource, { name: 'Other' }, b, 404, 'PATCH');
   await api(resource, undefined, b, 404, 'DELETE');
   const catalog = await api(path + '/available-tools');
-  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(20);
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(23);
   expect(catalog).toContainEqual(
     expect.objectContaining({
       name: 'get_experiment',
@@ -625,4 +641,160 @@ test('one runtime owns the run and its declared final tool receives a real super
   const stored = await api(path);
   expect(stored.runs[0].host).toMatchObject(binding);
   expect(JSON.stringify(stored).includes(bound['x-evals-host'])).toBe(false);
+});
+
+test('versioned catalogs are scoped, paginated, searchable without changing run state and replayable', async () => {
+  const body = {
+    name: 'Directory',
+    version: '1',
+    initiallyLoaded: [],
+    tools: [
+      { name: 'find_contact', description: 'Search by email', inputSchema: { type: 'object' } },
+      { name: 'find_company', description: 'Search by domain' },
+    ],
+  };
+  const c = await api('/catalogs', body);
+  expect((await api('/catalogs', body)).id).toBe(c.id);
+  const c2 = await api('/catalogs', { ...body, version: '2' });
+  expect(c2.id).not.toBe(c.id);
+  const route = '/catalogs/' + c.id + '/query';
+  const query = (args: object) => api(route, args, {}, 200);
+  expect((await query({ op: 'summary' })).totalTools).toBe(2);
+  const page = await query({ op: 'search', query: 'find', page: 2, limit: 1 });
+  expect(page.tools).toEqual([body.tools[1]]);
+  expect((await query({ op: 'search', query: 'email' })).tools[0]).not.toHaveProperty(
+    'inputSchema',
+  );
+  expect((await query({ op: 'describe', names: ['find_contact'] })).tools[0]).toEqual(
+    body.tools[0],
+  );
+  await api(route, { op: 'summary' }, { 'x-client-uid': 'b' }, 404);
+  await api(route, { op: 'summary' }, { 'x-api-key': host }, 403);
+  await api(route, { op: 'search', limit: 500 }, {}, 400);
+  const recorded = {
+    tool: 'lookup',
+    args: { query: 'email' },
+    output: { tools: 'find_contact' },
+    control: { kind: 'search', names: ['find_contact'], source: 'recorded' },
+  };
+  const d = await api('/datasets', {
+    ...data,
+    references: [{ id: 'a', catalogId: c.id, steps: [recorded] }],
+  });
+  const create = { ...plan, datasetId: d.id, catalog: { id: c.id, mode: 'replay' } };
+  const headers = { 'idempotency-key': randomUUID() };
+  const e = await api('/experiments', create, headers);
+  await api('/experiments', { ...create, catalog: { id: c2.id, mode: 'dynamic' } }, headers, 409);
+  const path = '/experiments/' + e.id,
+    runId = e.runs[0].id,
+    run = path + '/runs/' + runId;
+  expect((await api(run + '/catalog')).searches[0].output).toEqual(recorded.output);
+  const h = { 'x-evals-lease': (await api(path + '/leases', { owner: 'test' })).leaseId };
+  const control = {
+    kind: 'load',
+    names: ['find_contact'],
+    source: 'native',
+    output: { loaded: ['find_contact'] },
+  };
+  const turn = {
+    ...text,
+    final: false,
+    id: 'load',
+    catalogId: c.id,
+    visibleTools: ['discover', 'load'],
+    calls: [{ id: 'call', tool: 'load', args: {}, control }],
+  };
+  await api(run + '/turns', turn);
+  await api(run + '/turns', turn);
+  const selected = { experimentId: e.id, runId, turn: 1 };
+  expect((await query({ ...selected, op: 'state' })).loaded).not.toContain('find_contact');
+  expect((await query({ ...selected, op: 'replay', referenceId: 'a' })).searches[0].output).toEqual(
+    recorded.output,
+  );
+  const ctx = await api(run + '/context', undefined, h);
+  expect(ctx.referenceContexts).toEqual([{ id: 'a', catalogId: c.id }]);
+  expect(ctx.run.readSteps).toEqual([]);
+  const event = await api(path + '/events/next', undefined, h);
+  await api(
+    path + '/events/' + event.id + '/responses',
+    { ...decision, replies: [{ id: 'call', output: { loaded: ['invented'] } }] },
+    h,
+    200,
+  );
+  expect((await api(run + '/turns/load/output')).replies[0].output).toEqual(control.output);
+  await api(run + '/turns', { ...text, seq: 2 });
+  expect((await query({ ...selected, op: 'state', turn: 2 })).loaded).toContain('find_contact');
+  const client = await mcp({ 'x-api-key': key, 'x-client-uid': 'a' });
+  try {
+    expect(
+      (
+        await invoke(client, 'query_catalog', {
+          catalogId: c.id,
+          query: { op: 'search', query: 'email' },
+        })
+      ).total,
+    ).toBe(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test('private catalog queries are restricted to the leased case and fetched on demand internally', async () => {
+  const tool = {
+    name: 'find_contact',
+    inputSchema: { type: 'object', description: 'schema-marker' },
+  };
+  const catalog = await api('/catalogs', {
+    name: 'Contact',
+    version: '1',
+    initiallyLoaded: [],
+    tools: [tool, { name: 'unrelated_marker' }],
+  });
+  const other = await api('/catalogs', {
+    name: 'Other',
+    version: '1',
+    initiallyLoaded: [],
+    tools: [],
+  });
+  const d = await api('/datasets', {
+    ...data,
+    references: [
+      { id: 'a', catalogId: catalog.id, steps: [] },
+      { id: 'b', catalogId: other.id, steps: [] },
+    ],
+  });
+  const create = async (mode: string) =>
+    api(
+      '/experiments',
+      { ...plan, mode, datasetId: d.id, catalog: { id: catalog.id, mode: 'dynamic' } },
+      { 'idempotency-key': randomUUID() },
+    );
+  const e = await create('external');
+  const auth = { 'x-api-key': supervisorKey };
+  const input = { experimentId: e.id, runId: e.runs[0].id, op: 'search', query: 'contact' };
+  const route = '/catalogs/' + catalog.id + '/query';
+  await api(route, input, auth, 409);
+  const { leaseId } = await api('/experiments/' + e.id + '/leases', { owner: 'supervisor' }, auth);
+  const headers = { ...auth, 'x-evals-lease': leaseId };
+  expect((await api(route, input, headers, 200)).tools).toEqual([{ name: 'find_contact' }]);
+  await api('/catalogs/' + other.id + '/query', input, headers, 403);
+  const internal = await create('internal');
+  const path = '/experiments/' + internal.id;
+  await api(path + '/runs/' + internal.runs[0].id + '/turns', text);
+  for (let i = 0; i < 100; i++) {
+    const current = await api(path);
+    if (current.status === 'completed') {
+      expect(catalogPackets).toHaveLength(4);
+      expect(catalogPackets.join('')).not.toContain('unrelated_marker');
+      expect(catalogPackets[0]).not.toContain('find_contact');
+      expect(catalogPackets[1]).toContain('find_contact');
+      expect(catalogPackets[1]).not.toContain('schema-marker');
+      expect(catalogPackets[2]).toContain('schema-marker');
+      expect(catalogPackets[3]).not.toContain('schema-marker');
+      expect(current.catalogLookups).toBeUndefined();
+      return;
+    }
+    await delay(150);
+  }
+  throw Error('Internal catalog lookup did not finish');
 });

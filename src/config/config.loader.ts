@@ -69,6 +69,18 @@ export function validateConfig(c: ModuleConfig) {
   ensure(c.database?.provider === 'mongodb' && c.database.uri, 'MongoDB URI required');
   ensure(Number.isInteger(c.leaseSeconds ?? 120) && (c.leaseSeconds ?? 120) >= 1, 'leaseSeconds');
   ensure(c.mcp === undefined || typeof c.mcp?.enabled === 'boolean', 'mcp.enabled must be boolean');
+  for (const [name, provider] of Object.entries(c.catalogProviders ?? {})) {
+    ensure(name !== 'local' && !!name && !!provider.apiKey, 'Invalid catalog provider');
+    ensure(['api-key', 'bearer'].includes(provider.auth ?? 'api-key'), 'Catalog auth');
+    const url = new URL(provider.endpoint);
+    ensure(
+      !url.username &&
+        !url.password &&
+        (url.protocol === 'https:' ||
+          (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))),
+      'Catalog endpoint must be HTTPS or loopback',
+    );
+  }
   const headers = new Set<string>();
   const names = new Set<string>();
   for (const ext of c.extensions.properties) {

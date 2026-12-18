@@ -74,7 +74,12 @@ function Entry({
 
 function Evidence({ id, dataset, output }: { id: string; dataset?: Dataset; output: unknown }) {
   const source = dataset && resolveEvidence(dataset, id);
-  if (!source) return <Tag>{id} · {dataset ? 'Step not found' : 'Dataset unavailable'}</Tag>;
+  if (!source)
+    return (
+      <Tag>
+        {id} · {dataset ? 'Step not found' : 'Dataset unavailable'}
+      </Tag>
+    );
   const { reference, position, step } = source;
   const matches = sameOutput(step.output, output);
   return (
@@ -83,14 +88,22 @@ function Evidence({ id, dataset, output }: { id: string; dataset?: Dataset; outp
       title="Recorded tool response"
       content={
         <div style={{ width: 440, maxWidth: '80vw', overflowWrap: 'anywhere' }}>
-          <div><Text type="secondary">Dataset </Text>{dataset.name}</div>
-          <div><Text type="secondary">Reference run </Text><Text code>{reference.id}</Text></div>
+          <div>
+            <Text type="secondary">Dataset </Text>
+            {dataset.name}
+          </div>
+          <div>
+            <Text type="secondary">Reference run </Text>
+            <Text code>{reference.id}</Text>
+          </div>
           <div style={{ marginBottom: 10 }}>
             Step {position} of {reference.steps.length} · <Text code>{step.tool}</Text>
           </div>
           <Text type="secondary">Recorded arguments</Text>
           <JsonView value={step.args} label="Recorded arguments" maxHeight={140} />
-          <div style={{ marginTop: 8 }}><Text type="secondary">Recorded output</Text></div>
+          <div style={{ marginTop: 8 }}>
+            <Text type="secondary">Recorded output</Text>
+          </div>
           <JsonView value={step.output} label="Recorded output" maxHeight={220} />
           <div style={{ marginTop: 10 }}>
             <Link className="link" to={evidencePath(dataset.id, id)}>
@@ -101,7 +114,10 @@ function Evidence({ id, dataset, output }: { id: string; dataset?: Dataset; outp
       }
     >
       <button type="button" className="plain-button" aria-label={`View recorded response ${id}`}>
-        <Tag color="blue" style={{ cursor: 'pointer', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+        <Tag
+          color="blue"
+          style={{ cursor: 'pointer', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+        >
           {id} · {step.tool} · {matches ? 'Same output' : 'Different output'}
         </Tag>
       </button>
@@ -159,6 +175,23 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
           <Text type="secondary">No text</Text>
         )}
       </Entry>
+      {turn.visibleTools && (
+        <details>
+          <summary style={{ cursor: 'pointer' }}>
+            Tools in context · {turn.visibleTools.length}
+          </summary>
+          <Space wrap>
+            {turn.visibleTools.map((name) => (
+              <Tag key={name}>{name}</Tag>
+            ))}
+          </Space>
+        </details>
+      )}
+      {turn.catalogId && (
+        <Link className="link" to={`/catalogs/${encodeURIComponent(turn.catalogId)}`}>
+          Explore available tools →
+        </Link>
+      )}
       {turn.calls.map((call) => {
         const reply = decision?.replies.find((item) => item.id === call.id);
         return (
@@ -175,7 +208,34 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
             >
               <JsonView value={call.args} label="Tool call arguments" />
             </Entry>
-            {reply && <SimulatedReply reply={reply} dataset={dataset} />}
+            {call.control ? (
+              <Entry
+                nested
+                icon={faArrowTurnDown}
+                title={
+                  <>
+                    <Text strong>
+                      {call.control.kind === 'search'
+                        ? 'Discovery results'
+                        : call.control.kind === 'load'
+                          ? 'Tool load'
+                          : 'Tool removal'}
+                    </Text>
+                    <Tag color="cyan">{call.control.source}</Tag>
+                  </>
+                }
+              >
+                <Space wrap>
+                  {call.control.names.map((n) => (
+                    <Tag key={n}>{n}</Tag>
+                  ))}
+                </Space>
+                <JsonView label="Host output" value={call.control.output} />
+                {reply?.assessment && <JsonView label="Assessment" value={reply.assessment} />}
+              </Entry>
+            ) : (
+              reply && <SimulatedReply reply={reply} dataset={dataset} />
+            )}
           </div>
         );
       })}
@@ -189,9 +249,7 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
         }
       >
         <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-          {decision?.observation ?? (
-            <Text type="secondary">This turn has no decision yet</Text>
-          )}
+          {decision?.observation ?? <Text type="secondary">This turn has no decision yet</Text>}
         </div>
         {decision?.patch && (
           <div style={{ marginTop: 8 }}>
@@ -204,15 +262,7 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
   );
 }
 
-export function Timeline({
-  run,
-  input,
-  dataset,
-}: {
-  run: Run;
-  input: unknown;
-  dataset?: Dataset;
-}) {
+export function Timeline({ run, input, dataset }: { run: Run; input: unknown; dataset?: Dataset }) {
   const { token } = theme.useToken();
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
@@ -235,9 +285,7 @@ export function Timeline({
           <TurnEntries turn={turn} dataset={dataset} />
         </section>
       ))}
-      {!run.turns.length && (
-        <Text type="secondary">The assistant has not answered yet</Text>
-      )}
+      {!run.turns.length && <Text type="secondary">The assistant has not answered yet</Text>}
     </div>
   );
 }

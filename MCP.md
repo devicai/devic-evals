@@ -9,6 +9,18 @@ With `create_dataset`, include each reference's historical `systemPrompt` and
 `referenceContexts` to the supervisor. Read steps with `search_evidence`
 before citing them. See the [reference format](API.md#evidence-and-supervision).
 
+## Tool catalogs
+
+Use `create_catalog` with the [snapshot fields](API.md#tool-catalogs) and
+`list_catalogs` with optional `offset` and `limit`. Pass `catalogId` on a
+reference and optionally select `catalog` on the experiment. For private
+planning use `query_catalog` with
+`{"catalogId":"…","query":{"op":"search","query":"email","limit":5}}`.
+Use `describe` to inspect selected schemas. For supervision include `leaseId`
+at the top level and `experimentId` and `runId` inside `query`. Use `turn`
+for `state` or `replay`, plus `referenceId` for an original step.
+An observed control requires a grade and a reply with `output:null`.
+
 ## Connect
 
 1. Open MCP in the frontend and choose a profile or create one as an author. Copy its address, which ends in `/mcp/<profileId>`. Use the default URL to request all tools that the credential allows.
@@ -53,10 +65,10 @@ This key works only on MCP, applies the profile even on the base URL and rejects
 
 | Role | Tools |
 |---|---|
-| Author | `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
-| Author or reader | `list_datasets`, `get_dataset` |
+| Author | `create_catalog`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
+| Author or reader | `list_catalogs`, `list_datasets`, `get_dataset` |
 | Any role | `list_experiments` |
-| Author, reader or supervisor | `get_experiment`, `get_results` |
+| Author, reader or supervisor | `query_catalog`, `get_experiment`, `get_results` |
 | Host | `get_run_input`, `submit_turn`, `get_turn_output` |
 | Supervisor | `claim_experiment`, `renew_lease`, `release_lease`, `next_event`, `get_run_context`, `search_evidence`, `respond_to_event` |
 | Supervisor externally, author internally | `revise_result` |
