@@ -570,3 +570,59 @@ test('the MCP switch disables transport without affecting the REST API', async (
   await api('/mcp', undefined, {}, 405);
   await api('/mcp', undefined, {}, 405, 'DELETE');
 });
+
+test('one runtime owns the run and its declared final tool receives a real supervisor response', async () => {
+  const { run, path } = await launch();
+  const binding = {
+    executionId: randomUUID(),
+    kind: 'agent',
+    target: 'example',
+    provider: 'local',
+    model: 'baseline',
+    finalTool: 'finish',
+  };
+  const h = { 'x-evals-host': randomUUID() };
+  await api(run + '/start', binding, {}, 400);
+  await api(run + '/start', binding, { ...h, 'x-client-uid': 'b' }, 404);
+  const starts = await Promise.all(
+    [h, { 'x-evals-host': randomUUID() }].map(async (headers) => {
+      const response = await fetch(base + run + '/start', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'x-api-key': host,
+          'x-client-uid': 'a',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(binding),
+      });
+      return { headers, status: response.status };
+    }),
+  );
+  expect(starts.map((s) => s.status).sort()).toEqual([201, 409]);
+  const bound = starts.find((s) => s.status === 201)!.headers;
+  const last = { ...text, calls: [{ id: 'call', tool: 'finish', args: {} }] };
+  await api(run + '/turns', last, {}, 403);
+  await api(run + '/turns', last, { 'x-evals-host': randomUUID() }, 403);
+  await api(
+    run + '/turns',
+    { ...last, calls: [{ id: 'call', tool: 'other', args: {} }] },
+    bound,
+    400,
+  );
+  await api(run + '/turns', last, bound);
+  const lease = await api(path + '/leases', { owner: 'qa' });
+  const supervisor = { 'x-evals-lease': lease.leaseId };
+  const e = await api(path + '/events/next', undefined, supervisor);
+  await api(
+    path + '/events/' + e.id + '/responses',
+    { ...decision, replies: [{ id: 'call', output: 'done' }] },
+    supervisor,
+    200,
+  );
+  expect((await api(run + '/turns/close/output')).replies[0].output).toBe('done');
+  expect((await api(path + '/events/next', undefined, supervisor)).kind).toBe('run_result');
+  const stored = await api(path);
+  expect(stored.runs[0].host).toMatchObject(binding);
+  expect(JSON.stringify(stored).includes(bound['x-evals-host'])).toBe(false);
+});

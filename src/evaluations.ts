@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
 import { billing, externalResponse } from './billing';
@@ -5,7 +6,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Store, launchId } from './store';
 import { CONFIG } from './config/config.loader';
 import { ModuleConfig } from './config/config.types';
-import { assert, fields, string, dataset, experiment, Experiment, turn } from './domain';
+import {
+  assert,
+  conflict,
+  now,
+  fields,
+  string,
+  dataset,
+  experiment,
+  Experiment,
+  turn,
+} from './domain';
 import {
   active,
   cancel,
@@ -105,9 +116,45 @@ export class Evaluations {
     const d = await this.db.getDataset(a.scope, e.datasetId);
     return { input: context(e, d, r).input, model: r.model };
   }
-  submit(a: Actor, id: string, run: string, body: unknown) {
+  // Bind once, under the same optimistic lock as turn submission. The host
+  // supplies a random capability per invocation, never exposed in the trace.
+  start(a: Actor, id: string, run: string, body: unknown, key: string) {
+    fields(body, 'executionId kind target provider model finalTool');
+    const { executionId, kind, target, provider, model, finalTool } = body;
+    assert(
+      string(executionId) &&
+        string(kind) &&
+        string(target) &&
+        string(provider) &&
+        string(model) &&
+        (finalTool === undefined || string(finalTool)),
+      'Invalid host identity',
+    );
+    assert(string(key) && key.length >= 32, 'Missing host capability');
+    const keyDigest = createHash('sha256').update(key).digest('hex');
+    return this.db.change(a.scope, id, (e) => {
+      active(e);
+      const r = findRun(e, run);
+      conflict(!r.host && !r.turns.length && r.status === 'ready', 'Run already started');
+      r.host = {
+        executionId,
+        kind,
+        target,
+        provider,
+        model,
+        ...(typeof finalTool === 'string' ? { finalTool } : {}),
+        keyDigest,
+        startedAt: now(),
+      };
+      return { started: true };
+    });
+  }
+
+  submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
     return this.db.change(a.scope, id, (e) => {
       const r = findRun(e, run);
+      if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
+        throw new ForbiddenException('Reserved for another host');
       const t = turn(r, body);
       return { id: t.id, seq: t.seq };
     });
