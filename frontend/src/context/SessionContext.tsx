@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useEffect,
   useState,
   type ReactNode,
 } from 'react';
@@ -16,7 +17,7 @@ interface SessionContextValue {
   /** Changes with the key, so that nothing loaded with the old one stays on screen. */
   version: number;
   hasKey: boolean;
-  setKey: (key: string) => void;
+  setKey: (key: string, remember?: boolean) => void;
   reload: () => void;
   /** Creates datasets, experiments and MCP profiles, and cancels experiments. */
   canWrite: boolean;
@@ -32,9 +33,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     `session:${version}`,
     getSession,
   );
-  const setKey = useCallback((key: string) => {
-    if (key) apiKey.set(key);
-    else apiKey.clear();
+  useEffect(() => {
+    const refresh = () => {
+      if (apiKey.refresh()) setVersion((value) => value + 1);
+    };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('pageshow', refresh);
+    refresh();
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, []);
+
+  const setKey = useCallback((key: string, remember = false) => {
+    apiKey.set(key, remember);
     setVersion((value) => value + 1);
   }, []);
 

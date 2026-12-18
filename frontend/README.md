@@ -34,8 +34,11 @@ There are three ways to connect:
 
 - **The service has no authentication.** Nothing to set up. Use it only on your machine.
 - **Each person uses their own key.** Leave `EVALS_API_KEY` empty and enter the key in
-  Settings. It stays in the `sessionStorage` of that tab until it is closed or the
-  person logs out. This is the way to make changes.
+  Settings or directly on the requested page. The default uses per-tab `sessionStorage`.
+  On a trusted device, select **Remember on this browser** to save a validated key
+  in `localStorage` across visits and tabs on the same origin. Scripts on that origin
+  can read it. **Log Out** or **Forget the key** clears the saved key in all tabs
+  using it. Tabs with independent keys keep their own sessions.
 - **The proxy adds a key.** Set `EVALS_API_KEY`. Everyone who opens the page shares
   that key, so the proxy rejects every method except GET and the page hides its
   write actions. MCP needs POST, so it does not work through this proxy.
@@ -71,7 +74,7 @@ yarn build
 ## Structure
 
 - `src/api.ts`: types and requests of the protocol.
-- `src/context/SessionContext.tsx`: key of the tab, roles and scope.
+- `src/context/SessionContext.tsx`: active key, roles and scope.
 - `src/hooks/useResource.ts`: loading, refresh and errors. Open experiments refresh every 5 seconds.
 - `src/lib/`: form drafts and their checks, totals, version differences and formats, without React.
 - `src/components/forms/`, `src/components/mcp/`, `src/components/evaluation/` and `src/pages/`: the interface.
