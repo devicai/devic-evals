@@ -1,4 +1,3 @@
-import { Link } from 'react-router';
 import { useEffect, useRef } from 'react';
 import { Card, Collapse, Space, Tag, Typography, theme } from 'antd';
 import type { DatasetInput } from '../../api';
@@ -23,13 +22,6 @@ export function ReferenceSteps({
   }, [selectedStep, reference.id]);
   return (
     <Card title={`Reference run ${reference.id}`}>
-      {reference.catalogId && (
-        <p>
-          <Link className="link" to={`/catalogs/${encodeURIComponent(reference.catalogId)}`}>
-            Search this reference’s tool catalog →
-          </Link>
-        </p>
-      )}
       <Collapse
         size="small"
         style={{ marginBottom: 14 }}
@@ -55,9 +47,7 @@ export function ReferenceSteps({
             extra: (
               <Text type="secondary">
                 {reference.availableTools === undefined
-                  ? reference.catalogId
-                    ? 'Saved in catalog'
-                    : 'Not recorded'
+                  ? 'Not recorded'
                   : reference.availableTools.length || 'None available'}
               </Text>
             ),

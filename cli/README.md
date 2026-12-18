@@ -34,25 +34,29 @@ snapshots with author or reader access. These commands do not send a lease.
 
 ## Tool catalogs
 
-Use a reader or author key to plan before any run. Authors can register a
-[versioned snapshot](../API.md#tool-catalogs). Put the returned ID on the
-reference as `catalogId` and omit inline `availableTools`. Optionally add
-`"catalog":{"id":"…","mode":"dynamic"}` or select `replay` on launch.
+Each experiment has its own catalog. Authors can prepare a
+[draft](../API.md#tool-catalogs) before the dataset exists. Set
+`experiment` to the returned experiment ID. Use the same key and name
+with `draftId` in the launch plan. You can also launch directly with
+an embedded `catalog`. Define `toolSubsets` on the launch plan to limit
+specific runs, for example `[{"caseId":"lookup","repetition":2,"tools":[]}]`.
 
 ```bash
-devic-evals catalog create < catalog.json
-devic-evals catalog list --page 1 --limit 20
-devic-evals catalog summary "$catalog"
-devic-evals catalog search "$catalog" --query email --limit 5 --page 1
-devic-evals catalog describe "$catalog" find_contact
-devic-evals catalog state "$catalog" --experiment "$experiment" --run "$run" --turn 3
-devic-evals catalog replay "$catalog" --experiment "$experiment" --run "$run" --turn 1
+devic-evals draft "$key" < draft.json
+devic-evals catalog summary "$experiment"
+devic-evals catalog search "$experiment" --query email --limit 5 --page 1
+devic-evals catalog describe "$experiment" find_contact
+devic-evals launch "$key" < experiment.json
+devic-evals catalog search "$experiment" --run "$run" --query email
+devic-evals catalog state "$experiment" --run "$run" --turn 3
+devic-evals catalog replay "$experiment" --run "$run" --turn 1
 ```
 
-A supervisor-only key needs `EVALS_LEASE_ID` and both `--experiment` and
-`--run` on every lookup. Add `--reference "$reference"` to state or replay
-to read a historical step. State precedes the numbered action. Replay shows
-the actual page. Private searches never load anything or grant evidence IDs.
+A supervisor-only key needs `EVALS_LEASE_ID` and `--run` on every lookup.
+The run filter applies to summary, search and describe. Add
+`--reference "$reference"` to state or replay to read a historical step.
+State precedes the numbered action. Replay shows the actual page.
+Private searches never load anything or grant evidence IDs.
 
 ## Store and review the original conditions
 

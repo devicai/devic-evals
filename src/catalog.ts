@@ -1,7 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
-  ForbiddenException,
+  ConflictException,
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
@@ -29,7 +29,24 @@ export const catalogInput = z.strictObject({
     }),
   ),
 });
-export const binding = z.strictObject({ id: name, mode: z.enum(['replay', 'dynamic']) });
+export const targetSchema = z.strictObject({ kind: name, target: name });
+export const catalogPlan = catalogInput.extend({
+  mode: z.enum(['replay', 'dynamic']),
+  target: targetSchema.optional(),
+});
+export const draftSchema = z.strictObject({ name, catalog: catalogPlan });
+export const subsetSchema = z.array(
+  z.strictObject({
+    caseId: name,
+    model: name.optional(),
+    repetition: positive.optional(),
+    tools: z.array(name),
+  }),
+);
+export const resolveSchema = z.strictObject({
+  target: targetSchema,
+  snapshot: catalogInput,
+});
 export const control = z.strictObject({
   kind: z.enum(['search', 'load', 'remove']),
   names: z.array(name),
@@ -44,13 +61,79 @@ export const catalogQuery = z.strictObject({
   names: z.array(name).min(1).max(10).optional(),
   turn: positive.optional(),
   referenceId: name.optional(),
-  experimentId: name.optional(),
+
   runId: name.optional(),
 });
 type Query = z.infer<typeof catalogQuery>;
 export type Catalog = z.infer<typeof catalogInput> & { id: string; createdAt: string };
 export type Control = z.infer<typeof control>;
-export type Binding = z.infer<typeof binding>;
+export type Binding = { id: string; mode: 'dynamic' | 'replay' };
+export type Target = z.infer<typeof targetSchema>;
+export interface Draft {
+  id: string;
+  name: string;
+  status: 'draft';
+  createdAt: string;
+  catalog: Binding;
+  catalogSnapshot: Catalog;
+  catalogTarget?: Target;
+}
+export function draft(id: string, value: unknown, cfg: ModuleConfig): Draft {
+  const { name, catalog } = parse(draftSchema, value);
+  const { target, mode, ...data } = catalog;
+  const catalogSnapshot = freezeCatalog(id, data, cfg);
+  return {
+    id,
+    name,
+    status: 'draft',
+    createdAt: catalogSnapshot.createdAt,
+    catalogSnapshot,
+    catalog: { id: catalogSnapshot.id, mode },
+    ...(target ? { catalogTarget: target } : {}),
+  };
+}
+export function bindTarget(e: Experiment, target: Target) {
+  for (const other of [e.catalogTarget, ...e.runs.map((r) => r.host)]) {
+    if (other && (other.kind !== target.kind || other.target !== target.target))
+      throw new ConflictException('Different experiment target');
+  }
+  e.catalogTarget = target;
+}
+export function setSubsets(e: Experiment, value: unknown) {
+  const rules = parse(subsetSchema, value);
+  if (!e.catalogSnapshot)
+    throw new BadRequestException('Tool subsets require an experiment catalog');
+  const known = new Set(e.catalogSnapshot.tools.map((t) => t.name));
+  for (const rule of rules) {
+    const matches = e.runs.filter(
+      (r) =>
+        r.caseId === rule.caseId &&
+        (!rule.model || rule.model === r.model) &&
+        (!rule.repetition || rule.repetition === r.repetition),
+    );
+    if (
+      !matches.length ||
+      new Set(rule.tools).size !== rule.tools.length ||
+      rule.tools.some((n) => !known.has(n))
+    )
+      throw new BadRequestException('Unknown run, duplicate or unknown tool in subset');
+    for (const r of matches) {
+      if (r.toolSubset) throw new BadRequestException('Overlapping tool subsets');
+      r.toolSubset = rule.tools;
+    }
+  }
+}
+export function effectiveCatalog(e: Experiment | Draft, r?: Run): Catalog {
+  const c = e.catalogSnapshot;
+  if (!c || c.id !== e.catalog?.id) throw new NotFoundException('Experiment has no catalog');
+  if (!r?.toolSubset) return c;
+  const allowed = new Set(r.toolSubset);
+  return {
+    ...c,
+    tools: c.tools.filter((t) => allowed.has(t.name)),
+    initiallyLoaded: c.initiallyLoaded.filter((n) => allowed.has(n)),
+  };
+}
 export type BoundRun = { e: Experiment; d: Dataset; r: Run };
 
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -62,7 +145,7 @@ export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-export function freezeCatalog(scope: Scope, value: unknown, config: ModuleConfig): Catalog {
+export function freezeCatalog(experimentId: string, value: unknown, config: ModuleConfig): Catalog {
   const body = parse(catalogInput, value);
   const names = new Set(body.tools.map((t) => t.name));
   if (
@@ -78,7 +161,7 @@ export function freezeCatalog(scope: Scope, value: unknown, config: ModuleConfig
   )
     throw new BadRequestException('Unknown catalog provider');
   const id = createHash('sha256')
-    .update(JSON.stringify([Object.entries(scope).sort(), body]))
+    .update(JSON.stringify([experimentId, body]))
     .digest('hex');
   return { ...body, id, createdAt: new Date().toISOString() };
 }
@@ -96,21 +179,9 @@ export function summary(c: Catalog) {
   };
 }
 
-export function allowedCatalogs({ e, d, r }: BoundRun) {
-  const refs = d.cases.find((c) => c.id === r.caseId)!.referenceIds;
-  return new Set(
-    [
-      e.catalog?.id,
-      ...r.turns.map((t) => t.catalogId),
-      ...d.references.filter((ref) => refs.includes(ref.id)).map((ref) => ref.catalogId),
-    ].filter(Boolean),
-  );
-}
-
-// Keep action history separate from immutable definitions so a catalog is reusable.
 function history(id: string, b: BoundRun, referenceId?: string) {
   if (referenceId) {
-    const ref = b.d.references.find((ref) => ref.id === referenceId && ref.catalogId === id);
+    const ref = b.d.references.find((ref) => ref.id === referenceId);
     const item = b.d.cases.find((c) => c.id === b.r.caseId);
     if (!ref || !item?.referenceIds.includes(referenceId))
       throw new NotFoundException('Reference not found');
@@ -127,9 +198,7 @@ function history(id: string, b: BoundRun, referenceId?: string) {
 
 export function replayPages(c: Catalog, b: BoundRun) {
   const item = b.d.cases.find((x) => x.id === b.r.caseId)!;
-  const refs = b.d.references.filter(
-    (x) => x.catalogId === c.id && item.referenceIds.includes(x.id),
-  );
+  const refs = b.d.references.filter((x) => item.referenceIds.includes(x.id));
   const selected = (item.plan as { replayReferenceId?: string } | null)?.replayReferenceId;
   const ref = selected
     ? refs.find((x) => x.id === selected)
@@ -138,7 +207,9 @@ export function replayPages(c: Catalog, b: BoundRun) {
       : undefined;
   if (!ref) return [];
   return ref.steps.flatMap((step, i) =>
-    step.control?.kind === 'search' && step.control.source === 'recorded'
+    step.control?.kind === 'search' &&
+    step.control.source === 'recorded' &&
+    step.control.names.every((n) => c.tools.some((t) => t.name === n))
       ? [
           {
             referenceId: ref.id,
@@ -229,7 +300,7 @@ export async function inspectCatalog(
   cfg: ModuleConfig,
   b?: BoundRun,
 ) {
-  if (b && !allowedCatalogs(b).has(c.id)) throw new ForbiddenException('Catalog outside this case');
+  if (b) c = effectiveCatalog(b.e, b.r);
   if (q.op === 'summary') return summary(c);
   if (q.op === 'describe') {
     if (!q.names) throw new BadRequestException('Specify up to ten names');
@@ -277,7 +348,14 @@ export async function inspectCatalog(
     if (!searches.length) throw new NotFoundException('No recorded search at this turn');
     return { turn: q.turn, searches };
   }
-  let loaded = new Set(c.initiallyLoaded);
+  // The target's initial tools are never evidence about an earlier execution.
+  const reference = q.referenceId
+    ? b.d.references.find((ref) => ref.id === q.referenceId)
+    : undefined;
+  const initial = reference
+    ? reference.availableTools?.map((tool) => tool.name)
+    : c.initiallyLoaded;
+  let loaded = new Set(initial ?? []);
   const discovered = new Set<string>();
   for (const t of turns) {
     if (t.visibleTools) loaded = new Set(t.visibleTools);
@@ -294,5 +372,11 @@ export async function inspectCatalog(
       }
     }
   }
-  return { catalogId: c.id, beforeTurn: q.turn, loaded: [...loaded], discovered: [...discovered] };
+  return {
+    catalogId: c.id,
+    beforeTurn: q.turn,
+    ...(reference ? { referenceId: reference.id, initialToolsKnown: initial !== undefined } : {}),
+    loaded: [...loaded],
+    discovered: [...discovered],
+  };
 }

@@ -17,7 +17,6 @@ import {
   createExperiment,
   getDataset,
   listDatasets,
-  listCatalogs,
   type ApiError,
   type Criterion,
   type ExperimentInput,
@@ -74,7 +73,8 @@ const EXPERIMENT_SCHEMA = {
 interface Draft {
   name: string;
   datasetId?: string;
-  catalogId?: string;
+  catalogJson?: string;
+  toolSubsets?: ExperimentInput['toolSubsets'];
   catalogMode?: 'dynamic' | 'replay';
   models: string[];
   baseline?: string;
@@ -96,8 +96,14 @@ const schemaRule = {
 const toInput = (draft: Draft): ExperimentInput => ({
   name: draft.name,
   datasetId: draft.datasetId,
-  ...(draft.catalogId
-    ? { catalog: { id: draft.catalogId, mode: draft.catalogMode ?? 'dynamic' } }
+  ...(draft.catalogJson?.trim()
+    ? {
+        catalog: { ...JSON.parse(draft.catalogJson), mode: draft.catalogMode ?? 'dynamic' },
+        toolSubsets: (draft.toolSubsets ?? []).map((rule) => ({
+          ...rule,
+          tools: rule.tools ?? [],
+        })),
+      }
     : {}),
   mode: draft.mode,
   models: orderModels(draft.models, draft.baseline),
@@ -115,11 +121,13 @@ function ExperimentForm() {
   const wanted = useSearchParams()[0].get('dataset') ?? undefined;
   const [form] = Form.useForm<Draft>();
   const datasetId = Form.useWatch('datasetId', form);
-  const [catalogPage, setCatalogPage] = useState(1);
-  const catalogs = useResource('catalogs' + catalogPage, (signal) =>
-    listCatalogs(signal, (catalogPage - 1) * 100),
-  );
-  const catalogId = Form.useWatch('catalogId', form);
+  const catalogJson = Form.useWatch('catalogJson', form);
+  let names: string[] = [];
+  try {
+    names = JSON.parse(catalogJson || '{}').tools.map((t: { name: string }) => t.name);
+  } catch {
+    /* form validation below */
+  }
   const models = Form.useWatch('models', form) ?? [];
   const baseline = Form.useWatch('baseline', form);
   const repetitions = Form.useWatch('repetitions', form) ?? 0;
@@ -222,61 +230,116 @@ function ExperimentForm() {
             options={options}
           />
         </Form.Item>
-        <Form.Item
-          name="catalogId"
-          label="Tool catalog"
-          extra={
-            <>
-              Leave empty to use the host's available tools.
-              {catalogs.error && <Alert type="warning" message={catalogs.error.message} />}
-              {(catalogPage > 1 || catalogs.data?.pagination.hasMore) && (
-                <div>
-                  <Button
-                    type="link"
-                    disabled={catalogPage === 1}
-                    onClick={() => setCatalogPage((p) => p - 1)}
-                  >
-                    Previous catalogs
-                  </Button>
-                  <Button
-                    type="link"
-                    disabled={!catalogs.data?.pagination.hasMore}
-                    onClick={() => setCatalogPage((p) => p + 1)}
-                  >
-                    More catalogs
-                  </Button>
-                </div>
-              )}
-            </>
-          }
-        >
-          <Select
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="Host default"
-            loading={catalogs.loading}
-            options={catalogs.data?.data.map((c) => ({
-              value: c.id,
-              label: c.name + ' · ' + c.version.slice(0, 14) + ' · ' + c.totalTools + ' tools',
-            }))}
-          />
-        </Form.Item>
-        {catalogId && (
+        <Card title="Smart Tools" size="small" style={{ marginBottom: 20 }}>
           <Form.Item
-            name="catalogMode"
-            label="Discovery"
-            initialValue="dynamic"
-            extra="Replay uses matching recorded searches. A new search is recomputed from the frozen catalog."
+            name="catalogJson"
+            label="Experiment catalog (JSON)"
+            extra="Leave blank for the host to capture this agent’s Smart Tools. A supplied catalog belongs only to this experiment."
+            rules={[
+              {
+                validator: async (_, raw?: string) => {
+                  if (!raw?.trim()) return;
+                  try {
+                    const c = JSON.parse(raw);
+                    if (
+                      c.name &&
+                      c.version &&
+                      Array.isArray(c.initiallyLoaded) &&
+                      Array.isArray(c.tools) &&
+                      c.tools.every((t: { name: string }) => typeof t.name === 'string')
+                    )
+                      return;
+                  } catch {
+                    /* show the required shape below */
+                  }
+                  throw new Error('Provide name, version, initiallyLoaded and tools with a name.');
+                },
+              },
+            ]}
           >
-            <Radio.Group
-              options={[
-                { value: 'dynamic', label: 'Dynamic' },
-                { value: 'replay', label: 'Replay' },
-              ]}
+            <Input.TextArea
+              rows={3}
+              className="code-input"
+              placeholder={
+                '{"name":"Agent","version":"1","initiallyLoaded":[],"tools":[{"name":"lookup"}]}'
+              }
             />
           </Form.Item>
-        )}
+          {catalogJson?.trim() && (
+            <>
+              <Form.Item name="catalogMode" label="Discovery" initialValue="dynamic">
+                <Radio.Group
+                  options={[
+                    { value: 'dynamic', label: 'Dynamic' },
+                    { value: 'replay', label: 'Replay recorded searches' },
+                  ]}
+                />
+              </Form.Item>
+              <Typography.Text strong>Run subsets</Typography.Text>
+              <Typography.Paragraph type="secondary">
+                Runs inherit all {names.length} tools. Each rule limits matching runs. Leave the
+                tool list empty to disable Smart Tools for those runs. Use one matching rule per
+                run.
+              </Typography.Paragraph>
+              <Form.List name="toolSubsets">
+                {(rows, { add, remove }) => (
+                  <>
+                    {rows.map(({ key, name }) => (
+                      <Card size="small" key={key} style={{ marginBottom: 12 }}>
+                        <Space wrap align="start">
+                          <Form.Item
+                            name={[name, 'caseId']}
+                            label="Case"
+                            rules={[{ required: true }]}
+                          >
+                            <Select
+                              style={{ minWidth: 190 }}
+                              showSearch
+                              options={dataset?.cases.map((c) => ({ value: c.id }))}
+                            />
+                          </Form.Item>
+                          <Form.Item name={[name, 'model']} label="Model">
+                            <Select
+                              style={{ minWidth: 160 }}
+                              allowClear
+                              placeholder="All models"
+                              options={models.map((m: string) => ({ value: m }))}
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            name={[name, 'repetition']}
+                            label="Repetition"
+                            getValueFromEvent={(v) => v ?? undefined}
+                          >
+                            <InputNumber
+                              min={1}
+                              max={repetitions || 1}
+                              precision={0}
+                              placeholder="All"
+                            />
+                          </Form.Item>
+                        </Space>
+                        <Form.Item name={[name, 'tools']} label="Allowed tools">
+                          <Select
+                            mode="multiple"
+                            showSearch
+                            allowClear
+                            options={names.map((value) => ({ value }))}
+                            placeholder="No Smart Tools"
+                          />
+                        </Form.Item>
+                        <Button type="link" onClick={() => remove(name)}>
+                          Remove rule
+                        </Button>
+                      </Card>
+                    ))}
+                    <Button onClick={() => add({ tools: [] })}>Add run subset</Button>
+                  </>
+                )}
+              </Form.List>
+            </>
+          )}
+        </Card>
         {(datasets.error ?? chosen.error) && (
           <Alert
             type="error"

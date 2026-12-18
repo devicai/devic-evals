@@ -422,7 +422,7 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
   await api(resource, { name: 'Other' }, b, 404, 'PATCH');
   await api(resource, undefined, b, 404, 'DELETE');
   const catalog = await api(path + '/available-tools');
-  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(23);
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(22);
   expect(catalog).toContainEqual(
     expect.objectContaining({
       name: 'get_experiment',
@@ -653,11 +653,16 @@ test('versioned catalogs are scoped, paginated, searchable without changing run 
       { name: 'find_company', description: 'Search by domain' },
     ],
   };
-  const c = await api('/catalogs', body);
-  expect((await api('/catalogs', body)).id).toBe(c.id);
-  const c2 = await api('/catalogs', { ...body, version: '2' });
-  expect(c2.id).not.toBe(c.id);
-  const route = '/catalogs/' + c.id + '/query';
+  const headers = { 'idempotency-key': randomUUID() };
+  const draft = { name: plan.name, catalog: { ...body, mode: 'replay' } };
+  const owned = await api('/experiments/drafts', draft, headers);
+  const c = owned.catalog;
+  expect((await api('/experiments/drafts', draft, headers)).id).toBe(owned.id);
+  const other = await api('/experiments/drafts', draft, { 'idempotency-key': randomUUID() });
+  expect(other.catalog.id).not.toBe(c.id);
+  const route = '/experiments/' + owned.id + '/catalog/query';
+  await api('/catalogs', undefined, {}, 404);
+  await api('/catalogs', body, {}, 404);
   const query = (args: object) => api(route, args, {}, 200);
   expect((await query({ op: 'summary' })).totalTools).toBe(2);
   const page = await query({ op: 'search', query: 'find', page: 2, limit: 1 });
@@ -679,12 +684,15 @@ test('versioned catalogs are scoped, paginated, searchable without changing run 
   };
   const d = await api('/datasets', {
     ...data,
-    references: [{ id: 'a', catalogId: c.id, steps: [recorded] }],
+    references: [{ id: 'a', steps: [recorded] }],
   });
-  const create = { ...plan, datasetId: d.id, catalog: { id: c.id, mode: 'replay' } };
-  const headers = { 'idempotency-key': randomUUID() };
+  const create = { ...plan, datasetId: d.id, draftId: owned.id };
+  await api('/experiments', create, { 'idempotency-key': randomUUID() }, 400);
   const e = await api('/experiments', create, headers);
-  await api('/experiments', { ...create, catalog: { id: c2.id, mode: 'dynamic' } }, headers, 409);
+  expect((await api('/experiments', create, headers)).id).toBe(e.id);
+  expect(e.id).toBe(owned.id);
+  expect(e.catalogSnapshot).toBeUndefined();
+  await api('/experiments', { ...create, repetitions: 2 }, headers, 409);
   const path = '/experiments/' + e.id,
     runId = e.runs[0].id,
     run = path + '/runs/' + runId;
@@ -706,13 +714,13 @@ test('versioned catalogs are scoped, paginated, searchable without changing run 
   };
   await api(run + '/turns', turn);
   await api(run + '/turns', turn);
-  const selected = { experimentId: e.id, runId, turn: 1 };
+  const selected = { runId, turn: 1 };
   expect((await query({ ...selected, op: 'state' })).loaded).not.toContain('find_contact');
   expect((await query({ ...selected, op: 'replay', referenceId: 'a' })).searches[0].output).toEqual(
     recorded.output,
   );
   const ctx = await api(run + '/context', undefined, h);
-  expect(ctx.referenceContexts).toEqual([{ id: 'a', catalogId: c.id }]);
+  expect(ctx.referenceContexts).toEqual([{ id: 'a' }]);
   expect(ctx.run.readSteps).toEqual([]);
   const event = await api(path + '/events/next', undefined, h);
   await api(
@@ -729,7 +737,7 @@ test('versioned catalogs are scoped, paginated, searchable without changing run 
     expect(
       (
         await invoke(client, 'query_catalog', {
-          catalogId: c.id,
+          experimentId: e.id,
           query: { op: 'search', query: 'email' },
         })
       ).total,
@@ -744,40 +752,42 @@ test('private catalog queries are restricted to the leased case and fetched on d
     name: 'find_contact',
     inputSchema: { type: 'object', description: 'schema-marker' },
   };
-  const catalog = await api('/catalogs', {
+  const catalog = {
+    mode: 'dynamic',
     name: 'Contact',
     version: '1',
     initiallyLoaded: [],
     tools: [tool, { name: 'unrelated_marker' }],
-  });
-  const other = await api('/catalogs', {
-    name: 'Other',
-    version: '1',
-    initiallyLoaded: [],
-    tools: [],
-  });
-  const d = await api('/datasets', {
-    ...data,
-    references: [
-      { id: 'a', catalogId: catalog.id, steps: [] },
-      { id: 'b', catalogId: other.id, steps: [] },
-    ],
-  });
+  };
+  const d = await api('/datasets', { ...data, references: [{ id: 'a', steps: [] }] });
   const create = async (mode: string) =>
     api(
       '/experiments',
-      { ...plan, mode, datasetId: d.id, catalog: { id: catalog.id, mode: 'dynamic' } },
+      {
+        ...plan,
+        mode,
+        datasetId: d.id,
+        catalog,
+        toolSubsets: [{ caseId: 'one', tools: ['find_contact'] }],
+      },
       { 'idempotency-key': randomUUID() },
     );
   const e = await create('external');
   const auth = { 'x-api-key': supervisorKey };
-  const input = { experimentId: e.id, runId: e.runs[0].id, op: 'search', query: 'contact' };
-  const route = '/catalogs/' + catalog.id + '/query';
+  const input = { runId: e.runs[0].id, op: 'search', query: '' };
+  const route = '/experiments/' + e.id + '/catalog/query';
   await api(route, input, auth, 409);
   const { leaseId } = await api('/experiments/' + e.id + '/leases', { owner: 'supervisor' }, auth);
   const headers = { ...auth, 'x-evals-lease': leaseId };
   expect((await api(route, input, headers, 200)).tools).toEqual([{ name: 'find_contact' }]);
-  await api('/catalogs/' + other.id + '/query', input, headers, 403);
+  await api(route, { op: 'summary' }, headers, 403);
+  const other = await create('external');
+  await api(
+    '/experiments/' + other.id + '/catalog/query',
+    { ...input, runId: other.runs[0].id },
+    headers,
+    409,
+  );
   const internal = await create('internal');
   const path = '/experiments/' + internal.id;
   await api(path + '/runs/' + internal.runs[0].id + '/turns', text);
@@ -797,4 +807,112 @@ test('private catalog queries are restricted to the leased case and fetched on d
     await delay(150);
   }
   throw Error('Internal catalog lookup did not finish');
+});
+
+test('one agent catalog with distinct subsets across repetitions, including no tools', async () => {
+  const d = await api('/datasets', data);
+  const catalog = {
+    name: 'Agent',
+    version: '1',
+    mode: 'dynamic',
+    initiallyLoaded: ['a', 'b'],
+    tools: [{ name: 'a' }, { name: 'b' }],
+    target: { kind: 'agent', target: 'original' },
+  };
+  const subset = { caseId: 'one', repetition: 1, tools: ['a'] };
+  const body = {
+    ...plan,
+    repetitions: 3,
+    datasetId: d.id,
+    catalog,
+    toolSubsets: [subset, { caseId: 'one', repetition: 2, tools: [] }],
+  };
+  const token = { 'idempotency-key': randomUUID() };
+  for (const rules of [
+    [subset, subset],
+    [{ ...subset, tools: ['unknown'] }],
+    [{ ...subset, repetition: 4 }],
+  ]) {
+    await api('/experiments', { ...body, toolSubsets: rules }, token, 400);
+  }
+  const e = await api('/experiments', body, token);
+  const base = '/experiments/' + e.id;
+  const route = base + '/catalog/query';
+  expect(e.runs.map((r: { toolCount: number }) => r.toolCount)).toEqual([1, 0, 2]);
+  expect((await api(route, { op: 'summary' }, {}, 200)).totalTools).toBe(2);
+  for (const [i, names] of [['a'], [], ['a', 'b']].entries()) {
+    const runId = e.runs[i].id;
+    const allowed = await api(base + '/runs/' + runId + '/catalog');
+    expect(allowed.initiallyLoaded).toEqual(names);
+    expect(
+      (await api(route, { op: 'search', runId }, {}, 200)).tools.map(
+        (t: { name: string }) => t.name,
+      ),
+    ).toEqual(names);
+  }
+  const runId = e.runs[0].id;
+  await api(route, { op: 'describe', runId, names: ['b'] }, {}, 404);
+  await api(base + '/runs/' + runId + '/turns', { ...text, visibleTools: ['b'] }, {}, 409);
+  await api(base + '/runs/' + runId + '/turns', { ...text, catalogId: 'external' }, {}, 409);
+  const { target, mode, ...snapshot } = catalog;
+  expect(e.catalog.mode).toBe(mode);
+  const historical = await api(route, { op: 'state', runId, turn: 1, referenceId: 'a' }, {}, 200);
+  expect(historical.initialToolsKnown).toBe(true);
+  expect(historical.loaded).toEqual(['lookup', 'create']);
+  const resolve = base + '/runs/' + runId + '/catalog/resolve';
+  await api(resolve, { target: { kind: 'agent', target: 'another' }, snapshot }, {}, 409);
+  expect(
+    (
+      await api(resolve, {
+        target,
+        snapshot: { ...snapshot, tools: [{ name: 'b' }], initiallyLoaded: ['b'] },
+      })
+    ).tools,
+  ).toEqual([]);
+  expect((await api(route, { op: 'summary', runId }, {}, 200)).totalTools).toBe(0);
+  expect((await api(route, { op: 'summary' }, {}, 200)).totalTools).toBe(2);
+});
+
+test('native auto-capture belongs to one target, retains the first snapshot and narrows each run', async () => {
+  const dataset = await api('/datasets', data);
+  const req = { ...plan, repetitions: 2, datasetId: dataset.id };
+  const headers = { 'idempotency-key': randomUUID() };
+  const e = await api('/experiments', req, headers);
+  const [first, second] = e.runs;
+  const path = '/experiments/' + e.id;
+  const target = { kind: 'assistant', target: 'fixture' };
+  const snapshot = {
+    name: 'Auto',
+    version: '1',
+    initiallyLoaded: ['a'],
+    tools: [{ name: 'a' }, { name: 'b' }],
+  };
+  const resolve = (id: string) => path + '/runs/' + id + '/catalog/resolve';
+  const captured = await api(resolve(first.id), { target, snapshot }, { 'x-api-key': host });
+  expect(captured.tools).toEqual(snapshot.tools);
+  const current = await api('/experiments', req, headers);
+  expect(current.catalog.id).toBe(captured.id);
+  expect(current.catalogTarget).toEqual(target);
+  expect(current).not.toHaveProperty('catalogSnapshot');
+  const reduced = await api(resolve(second.id), {
+    target,
+    snapshot: { ...snapshot, initiallyLoaded: [], tools: [{ name: 'b' }, { name: 'new' }] },
+  });
+  expect(reduced.id).toBe(captured.id);
+  expect(reduced.tools).toEqual([{ name: 'b' }]);
+  expect(reduced.initiallyLoaded).toEqual([]);
+  const auth = { 'x-evals-host': randomUUID() };
+  await api(
+    path + '/runs/' + second.id + '/start',
+    {
+      executionId: 'host',
+      kind: 'assistant',
+      target: 'wrong',
+      provider: 'fixture',
+      model: 'fixture',
+    },
+    auth,
+    409,
+  );
+  expect((await api(path + '/catalog/query', { op: 'summary' }, {}, 200)).totalTools).toBe(2);
 });

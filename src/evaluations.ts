@@ -1,10 +1,14 @@
 import {
+  bindTarget,
+  draft,
+  effectiveCatalog,
+  resolveSchema,
+  setSubsets,
   catalogQuery,
   freezeCatalog,
   inspectCatalog,
   parse,
   replayPages,
-  summary,
   type BoundRun,
 } from './catalog';
 import { createHash } from 'node:crypto';
@@ -41,8 +45,7 @@ import {
 } from './session';
 
 export const permissions = {
-  createCatalog: ['author'],
-  catalogs: ['author', 'reader'],
+  draft: ['author'],
   queryCatalog: ['author', 'reader', 'supervisor'],
   hostCatalog: ['host'],
   createDataset: ['author'],
@@ -76,44 +79,75 @@ export class Evaluations {
     return (this.cfg.leaseSeconds ?? 120) * 1000;
   }
 
-  async createCatalog(a: Actor, body: unknown) {
-    const c = freezeCatalog(a.scope, body, this.cfg);
-    return summary(await this.db.create('catalogs', a.scope, c));
-  }
-  catalogs(a: Actor, limit = '20', offset = '0') {
-    return this.db.list('catalogs', a.scope, +limit, +offset);
+  async draft(a: Actor, body: unknown, token: string) {
+    assert(string(token), 'Idempotency-Key required');
+    const initial = draft(launchId(a.scope, token), body, this.cfg);
+    const { id, name, status, catalog, catalogTarget } = await this.db.create(
+      'drafts',
+      a.scope,
+      initial,
+    );
+    return { id, name, status, catalog, catalogTarget };
   }
   async queryCatalog(a: Actor, id: string, body: unknown) {
     const q = parse(catalogQuery, body);
+    const e = await this.db.owner(a.scope, id);
     const needsLease = !a.roles.includes('author') && !a.roles.includes('reader');
+    if (needsLease) {
+      if (e.status === 'draft' || !q.runId)
+        throw new ForbiddenException('Supervisor requires an active run');
+      lease(e, a.name, a.lease);
+    }
     let bound: BoundRun | undefined;
-    if (q.experimentId || q.runId || needsLease) {
-      assert(q.experimentId && q.runId, 'Specify experimentId and runId');
-      const e = await this.db.getExperiment(a.scope, q.experimentId);
-      if (needsLease) lease(e, a.name, a.lease);
+    if (q.runId) {
+      assert(e.status !== 'draft', 'Draft has no runs');
       bound = { e, r: findRun(e, q.runId), d: await this.db.getDataset(a.scope, e.datasetId) };
     }
-    return inspectCatalog(await this.db.getCatalog(a.scope, id), q, a.scope, this.cfg, bound);
+    return inspectCatalog(effectiveCatalog(e), q, a.scope, this.cfg, bound);
+  }
+  // The host sends the authorized set before prompt assembly. First capture
+  // freezes the parent. Later runs may only narrow it, never expand it.
+  async resolveCatalog(a: Actor, id: string, run: string, body: unknown) {
+    const { target, snapshot } = parse(resolveSchema, body);
+    await this.db.change(a.scope, id, (e) => {
+      active(e);
+      const r = findRun(e, run);
+      bindTarget(e, target);
+      if (r.catalogResolved) return;
+      conflict(!r.host && !r.turns.length, 'Run already started');
+      if (!e.catalog) {
+        conflict(
+          e.runs.every((other) => !other.turns.length && !other.host),
+          'Experiment already started',
+        );
+        e.catalogSnapshot = freezeCatalog(id, snapshot, this.cfg);
+        e.catalog = { id: e.catalogSnapshot.id, mode: 'dynamic' };
+      }
+      const names = new Set(snapshot.tools.map((t) => t.name));
+      const permitted = effectiveCatalog(e, r)
+        .tools.map((t) => t.name)
+        .filter((n) => names.has(n));
+      if (permitted.length !== e.catalogSnapshot!.tools.length) r.toolSubset = permitted;
+      r.catalogResolved = true;
+    });
+    return this.hostCatalog(a, id, run);
   }
   async hostCatalog(a: Actor, id: string, run: string) {
     const e = await this.db.getExperiment(a.scope, id);
     active(e);
     const r = findRun(e, run);
-    assert(e.catalog, 'No catalog configured');
-    const c = await this.db.getCatalog(a.scope, e.catalog.id);
+    const c = effectiveCatalog(e, r);
     const d = await this.db.getDataset(a.scope, e.datasetId);
     return {
       id: c.id,
-      mode: e.catalog.mode,
+      mode: e.catalog!.mode,
       tools: c.tools,
       initiallyLoaded: c.initiallyLoaded,
-      searches: e.catalog.mode === 'replay' ? replayPages(c, { d, e, r }) : [],
+      searches: e.catalog!.mode === 'replay' ? replayPages(c, { d, e, r }) : [],
     };
   }
   async createDataset(a: Actor, body: unknown) {
     const d = dataset(body);
-    for (const id of new Set(d.references.map((r) => r.catalogId)))
-      if (id) await this.db.getCatalog(a.scope, id);
     return this.db.create('datasets', a.scope, d);
   }
   datasets(a: Actor, limit = '20', offset = '0') {
@@ -130,13 +164,47 @@ export class Evaluations {
       'Missing datasetId',
     );
     const d = await this.db.getDataset(a.scope, body.datasetId);
-    const e = experiment(body, d, launchId(a.scope, token));
-    if (e.catalog) await this.db.getCatalog(a.scope, e.catalog.id);
+    const id = launchId(a.scope, token);
+    const { catalog, toolSubsets, draftId, ...plan } = body as Record<string, unknown>;
+    const e = experiment(plan, d, id);
+    if (draftId !== undefined || catalog !== undefined) {
+      if (draftId !== undefined)
+        assert(
+          draftId === id && catalog === undefined,
+          'Use the same experiment key and omit catalog when launching a draft',
+        );
+      const source =
+        draftId !== undefined
+          ? await this.db.owner(a.scope, id)
+          : draft(id, { name: e.name, catalog }, this.cfg);
+      assert(source.name === e.name && source.catalogSnapshot && source.catalog, 'Invalid draft');
+      e.catalogSnapshot = source.catalogSnapshot;
+      e.catalog = source.catalog;
+      e.catalogTarget = source.catalogTarget;
+    }
+    if (toolSubsets !== undefined) setSubsets(e, toolSubsets);
+    e.launchHash = createHash('sha256')
+      .update(
+        JSON.stringify(body, (_key, v) =>
+          v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(
+                Object.keys(v)
+                  .sort()
+                  .map((k) => [k, v[k]]),
+              )
+            : v,
+        ),
+      )
+      .digest('hex');
     assert(
       e.mode === 'external' || this.cfg.supervisor?.enabled,
       'Internal supervisor is disabled',
     );
-    return view(await this.db.create('experiments', a.scope, e));
+    return view(
+      draftId !== undefined
+        ? await this.db.activate(a.scope, e)
+        : await this.db.create('experiments', a.scope, e),
+    );
   }
   experiments(a: Actor, limit = '20', offset = '0') {
     return this.db.list('experiments', a.scope, +limit, +offset);
@@ -191,6 +259,7 @@ export class Evaluations {
       active(e);
       const r = findRun(e, run);
       conflict(!r.host && !r.turns.length && r.status === 'ready', 'Run already started');
+      if (e.catalog) bindTarget(e, { kind, target });
       r.host = {
         executionId,
         kind,
@@ -206,15 +275,23 @@ export class Evaluations {
   }
 
   async submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
-    if (body && typeof body === 'object' && 'catalogId' in body && string(body.catalogId))
-      await this.db.getCatalog(a.scope, body.catalogId);
     return this.db.change(a.scope, id, (e) => {
       const r = findRun(e, run);
       if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
         throw new ForbiddenException('Reserved for another host');
       const t = turn(r, body);
-      if (e.catalog && t.catalogId)
-        conflict(t.catalogId === e.catalog.id, 'Different catalog version');
+      if (t.catalogId) conflict(t.catalogId === e.catalog?.id, 'Different catalog version');
+      if (e.catalogSnapshot && r.toolSubset) {
+        const allowed = new Set(r.toolSubset);
+        const restricted = new Set(
+          e.catalogSnapshot.tools.map((x) => x.name).filter((n) => !allowed.has(n)),
+        );
+        const names = [
+          ...(t.visibleTools ?? []),
+          ...t.calls.flatMap((x) => x.control?.names ?? []),
+        ];
+        conflict(!names.some((n) => restricted.has(n)), 'Tool outside run subset');
+      }
       return { id: t.id, seq: t.seq };
     });
   }

@@ -39,39 +39,47 @@ tenant. Do not select another endpoint to get around a denied operation.
 
 ## Plan and grade discovery
 
-When the agent must search for tools and load them, check the exact catalog
-version before designing cases. Use an author or reader key for planning.
-Get IDs with `devic-evals catalog list`. If needed, freeze an authorized
-export with `devic-evals catalog create < catalog.json` using the
-[catalog format](../../API.md#tool-catalogs). Use `catalogId` on each reference
-in place of `availableTools`. Capture the initially loaded names and each
-search, load or removal as a step with exact args, output and `control`.
-Mark synthetic fixtures explicitly. Never backfill a historical version from
-the current configuration unless the original version is verified.
+Every Smart Tools catalog belongs to one experiment. Confirm the target
+agent or assistant. Before designing cases, use an author key and
+`devic-evals draft "$key" < draft.json` with a name and an authorized
+[catalog snapshot](../../API.md#tool-catalogs). Store the returned experiment
+ID in `experiment`. Keep the initial tool set distinct from the full index.
+Never paste an entire catalog into a prompt, case plan or dataset reference.
 
 ```bash
-devic-evals catalog summary "$catalog"
-devic-evals catalog search "$catalog" --query "email" --limit 5
-devic-evals catalog describe "$catalog" find_contact
+devic-evals catalog summary "$experiment"
+devic-evals catalog search "$experiment" --query email --limit 5
+devic-evals catalog describe "$experiment" find_contact
 ```
 
-Try the original query and one or two relevant alternatives, including the
-language of the registered definitions. Check pagination. Fetch schemas only
-for plausible candidates. Record useful comparisons in the plan. To test
-a fixed version set `catalog: {id, mode:"replay"}` at launch and identify
-the matching reference in `case.plan.replayReferenceId` if several match.
-Use `dynamic` for fresh host discovery. Leave the selection out to use the
-host's current configuration. Never include a large index in the prompt.
+Compare the original query with one or two relevant alternatives. Check
+pagination and inspect only plausible schemas. Record historical calls
+as chronological steps with arguments, output and optional `control`.
+A new target snapshot cannot prove historical availability.
 
-During supervision take the ID from `referenceContexts[].catalogId`, the target
-`catalog.id` or the run turn. Keep versions separate. With a supervisor key,
-supply the active lease through the environment and add the two scope flags
-to every lookup. With MCP use `query_catalog` as described in the MCP guide.
+Launch with the same idempotency key and name, setting `draftId` to the
+experiment ID. For direct creation, supply `catalog` at launch. Set
+`catalog.mode` to `dynamic` for new discovery or `replay` for recorded pages.
+Use `case.plan.replayReferenceId` to disambiguate multiple references.
+If the host captures the catalog automatically, verify that the first
+run covers the experiment's full authorized set.
+
+Define `toolSubsets` when cases differ in access. A rule such as
+`{"caseId":"lookup","model":"baseline","repetition":2,"tools":["find_contact"]}`
+restricts one run. Omit model or repetition to cover all matching runs.
+Use an empty array for zero Smart Tools. Unmatched runs inherit the index.
+For model comparisons keep permissions identical unless varying access
+is explicitly part of the test.
+
+During supervision always pass `--run` to query the effective subset, even
+with an author key. A supervisor key also needs the lease in the environment.
+With MCP use `query_catalog` with top-level `experimentId` and `query.runId`.
 
 ```bash
-devic-evals catalog replay "$catalog" --experiment "$experiment" --run "$run" --turn 1
-devic-evals catalog state "$catalog" --experiment "$experiment" --run "$run" --turn 3
-devic-evals catalog search "$catalog" --experiment "$experiment" --run "$run" --query "email" --limit 5
+devic-evals catalog summary "$experiment" --run "$run"
+devic-evals catalog replay "$experiment" --run "$run" --turn 1
+devic-evals catalog state "$experiment" --run "$run" --turn 3
+devic-evals catalog search "$experiment" --run "$run" --query email --limit 5
 ```
 
 Add `--reference "$reference"` to replay or state to inspect an original
@@ -105,8 +113,7 @@ For an audit, use read-only access. Skip experiment creation, claiming and gradi
    ```
 
    Check `referenceContext.systemPrompt` and `referenceContext.availableTools`
-   for the historical constraints and alternatives at that time. For a
-   `referenceContext.catalogId`, use the catalog commands above.
+   for the historical constraints and alternatives at that time.
    Read `recordedStep.tool`, `args` and `output`, and check the surrounding
    `reference.steps` in order. Match `citations[]` by turn and call ID. Explain
    differences between the recorded and simulated outputs in terms of the request

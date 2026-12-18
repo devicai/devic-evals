@@ -11,8 +11,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { Dataset, Experiment, assert, conflict } from './domain';
 
 export type Scope = Record<string, string>;
-import type { Catalog } from './catalog';
-type Kind = 'datasets' | 'experiments' | 'catalogs';
+import type { Catalog, Draft } from './catalog';
+type Kind = 'datasets' | 'experiments' | 'drafts' | 'catalogs';
 interface Entry {
   _id: string;
   kind: Kind;
@@ -48,7 +48,7 @@ export function launchId(scope: Scope, token: string) {
     .update(JSON.stringify([key(scope), token]))
     .digest('hex');
 }
-function contents(v: Dataset | Experiment | Catalog) {
+function contents(v: Dataset | Experiment | Draft) {
   const payload = JSON.stringify(v);
   if (Buffer.byteLength(payload) > 12 * 1024 * 1024)
     throw new PayloadTooLargeException('Snapshot exceeds 12 MiB. Split this experiment.');
@@ -67,7 +67,11 @@ function contents(v: Dataset | Experiment | Catalog) {
 @Injectable()
 export class Store {
   constructor(@InjectModel('Entry') private readonly entries: Model<Entry>) {}
-  async create<T extends Dataset | Experiment | Catalog>(kind: Kind, s: Scope, value: T) {
+  async create<T extends Dataset | Experiment | Draft>(
+    kind: Exclude<Kind, 'catalogs'>,
+    s: Scope,
+    value: T,
+  ) {
     try {
       await this.entries.create({
         ...s,
@@ -80,10 +84,27 @@ export class Store {
       });
       return value;
     } catch (error) {
-      if (kind === 'catalogs' && (error as { code?: number }).code === 11000)
-        return (await this.getCatalog(s, value.id)) as T;
-      if ((error as { code?: number }).code !== 11000 || kind !== 'experiments') throw error;
+      if ((error as { code?: number }).code !== 11000 || kind === 'datasets') throw error;
+      if (kind === 'drafts') {
+        const current = await this.owner(s, value.id);
+        const input = value as Draft;
+        conflict(
+          current.status === 'draft' &&
+            current.name === input.name &&
+            isDeepStrictEqual(current.catalog, input.catalog) &&
+            isDeepStrictEqual(current.catalogTarget, input.catalogTarget),
+          'Experiment ID already used',
+        );
+        return current as T;
+      }
       const current = await this.getExperiment(s, value.id);
+      if (current.launchHash) {
+        conflict(
+          current.launchHash === (value as Experiment).launchHash,
+          'Idempotency key already used with a different plan',
+        );
+        return current as T;
+      }
       for (const k of [
         'name',
         'datasetId',
@@ -104,7 +125,24 @@ export class Store {
       return current as T;
     }
   }
-  async list(kind: Kind, s: Scope, limit = 20, offset = 0) {
+  async owner(s: Scope, id: string): Promise<Draft | Experiment> {
+    const row = await this.entries
+      .findOne({ _id: id, scope: key(s), kind: { $in: ['drafts', 'experiments'] } })
+      .lean();
+    if (!row) throw new NotFoundException('Experiment not found');
+    return this.hydrate(s, JSON.parse(row.payload));
+  }
+  async activate(s: Scope, e: Experiment) {
+    const updated = await this.entries.updateOne(
+      { _id: e.id, scope: key(s), kind: 'drafts' },
+      { $set: { kind: 'experiments', ...contents(e) }, $inc: { revision: 1 } },
+    );
+    if (updated.modifiedCount === 1) return e;
+    const current = await this.getExperiment(s, e.id);
+    conflict(current.launchHash === e.launchHash, 'Draft already launched with a different plan');
+    return current;
+  }
+  async list(kind: 'datasets' | 'experiments', s: Scope, limit = 20, offset = 0) {
     assert(
       Number.isSafeInteger(limit) &&
         limit > 0 &&
@@ -128,11 +166,9 @@ export class Store {
         id: x.id,
         name: x.name,
         createdAt: x.createdAt,
-        ...(kind === 'catalogs'
-          ? { version: x.version, totalTools: x.tools.length, provider: x.provider ?? 'local' }
-          : kind === 'datasets'
-            ? { cases: x.cases.length, references: x.references.length }
-            : { mode: x.mode, status: x.status, models: x.models, datasetId: x.datasetId }),
+        ...(kind === 'datasets'
+          ? { cases: x.cases.length, references: x.references.length }
+          : { mode: x.mode, status: x.status, models: x.models, datasetId: x.datasetId }),
       });
     }
     return { data, pagination: { total, offset, limit, hasMore: offset + data.length < total } };
@@ -142,20 +178,26 @@ export class Store {
     if (!entry) throw new NotFoundException('Resource not found');
     return entry;
   }
-  async getCatalog(s: Scope, id: string): Promise<Catalog> {
-    return JSON.parse((await this.find('catalogs', s, id)).payload);
+  // Compatibility for experiments written before snapshots were embedded.
+  // Legacy IDs are resolved only through their owning experiment.
+  private async hydrate<T extends Draft | Experiment>(s: Scope, e: T): Promise<T> {
+    if (e.catalog && !e.catalogSnapshot) {
+      const legacy: Catalog = JSON.parse((await this.find('catalogs', s, e.catalog.id)).payload);
+      e.catalogSnapshot = legacy;
+    }
+    return e;
   }
   async getDataset(s: Scope, id: string): Promise<Dataset> {
     return JSON.parse((await this.find('datasets', s, id)).payload);
   }
   async getExperiment(s: Scope, id: string): Promise<Experiment> {
-    return JSON.parse((await this.find('experiments', s, id)).payload);
+    return this.hydrate<Experiment>(s, JSON.parse((await this.find('experiments', s, id)).payload));
   }
   // Retry pure mutations only. Never invoke providers or connectors in a retryable callback.
   async change<T>(s: Scope, id: string, apply: (e: Experiment) => T): Promise<T> {
     for (let i = 0; i < 8; i++) {
       const entry = await this.find('experiments', s, id);
-      const e: Experiment = JSON.parse(entry.payload);
+      const e = await this.hydrate<Experiment>(s, JSON.parse(entry.payload));
       const result = apply(e);
       const next = contents(e);
       if (next.payload === entry.payload) return result;

@@ -59,6 +59,22 @@ export function RunsTable({ experiment }: { experiment: Experiment }) {
           onFilter: (value, run) => run.model === value,
         },
         { title: 'Repetition', dataIndex: 'repetition' },
+        ...(experiment.catalog
+          ? [
+              {
+                title: 'Smart Tools',
+                sorter: (a: Run, b: Run) => (a.toolCount ?? 0) - (b.toolCount ?? 0),
+                render: (_: unknown, run: Run) => (
+                  <Link
+                    className="link"
+                    to={`/experiments/${encodeURIComponent(experiment.id)}/runs/${encodeURIComponent(run.id)}?tab=catalog`}
+                  >
+                    {run.toolCount ?? 'View'} {run.toolCount === 1 ? 'tool' : 'tools'}
+                  </Link>
+                ),
+              },
+            ]
+          : []),
         {
           title: 'Status',
           filters: filtersOf(runs.map((run) => run.status)),
@@ -72,14 +88,11 @@ export function RunsTable({ experiment }: { experiment: Experiment }) {
         {
           title: 'Tokens',
           sorter: (a, b) => {
-            const total = (run: Run) =>
-              runUsage(run).inputTokens + runUsage(run).outputTokens;
+            const total = (run: Run) => runUsage(run).inputTokens + runUsage(run).outputTokens;
             return total(a) - total(b);
           },
           render: (_, run) =>
-            measured(run, (usage) =>
-              formatNumber(usage.inputTokens + usage.outputTokens),
-            ),
+            measured(run, (usage) => formatNumber(usage.inputTokens + usage.outputTokens)),
         },
         {
           title: 'Cost',
@@ -89,8 +102,7 @@ export function RunsTable({ experiment }: { experiment: Experiment }) {
         {
           title: 'Latency',
           sorter: (a, b) => runUsage(a).latencyMs - runUsage(b).latencyMs,
-          render: (_, run) =>
-            measured(run, (usage) => formatDuration(usage.latencyMs)),
+          render: (_, run) => measured(run, (usage) => formatDuration(usage.latencyMs)),
         },
         {
           title: 'Result',

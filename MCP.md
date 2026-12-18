@@ -11,15 +11,19 @@ before citing them. See the [reference format](API.md#evidence-and-supervision).
 
 ## Tool catalogs
 
-Use `create_catalog` with the [snapshot fields](API.md#tool-catalogs) and
-`list_catalogs` with optional `offset` and `limit`. Pass `catalogId` on a
-reference and optionally select `catalog` on the experiment. For private
-planning use `query_catalog` with
-`{"catalogId":"…","query":{"op":"search","query":"email","limit":5}}`.
-Use `describe` to inspect selected schemas. For supervision include `leaseId`
-at the top level and `experimentId` and `runId` inside `query`. Use `turn`
-for `state` or `replay`, plus `referenceId` for an original step.
-An observed control requires a grade and a reply with `output:null`.
+Use `draft_experiment` with `idempotencyKey`, `name` and the
+[experiment catalog](API.md#tool-catalogs) to plan before choosing the
+dataset. In `create_experiment`, reuse the key and name and pass the
+returned experiment ID as `draftId`. Alternatively provide `catalog`
+directly at launch. Optional `toolSubsets` limit matching runs by
+`caseId`, `model` and `repetition`. Unmatched runs inherit the catalog.
+
+For private planning use `query_catalog` with
+`{"experimentId":"…","query":{"op":"search","query":"email","limit":5}}`.
+Use `describe` to inspect selected schemas. For supervision include
+`leaseId` at the top level and `runId` inside `query` to restrict the
+lookup to the current run. Use `turn` for `state` or `replay`, plus
+`referenceId` for an original step. Grade controls with `output:null`.
 
 ## Connect
 
@@ -65,8 +69,8 @@ This key works only on MCP, applies the profile even on the base URL and rejects
 
 | Role | Tools |
 |---|---|
-| Author | `create_catalog`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
-| Author or reader | `list_catalogs`, `list_datasets`, `get_dataset` |
+| Author | `draft_experiment`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
+| Author or reader | `list_datasets`, `get_dataset` |
 | Any role | `list_experiments` |
 | Author, reader or supervisor | `query_catalog`, `get_experiment`, `get_results` |
 | Host | `get_run_input`, `submit_turn`, `get_turn_output` |

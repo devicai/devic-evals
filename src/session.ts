@@ -26,23 +26,30 @@ export function findRun(e: Experiment, runId: string) {
 export function active(e: Experiment) {
   conflict(e.status === 'running', 'Experiment not running');
 }
+function publicRun(r: Run, e: Experiment) {
+  const copy = { ...r };
+  if (e.catalogSnapshot) copy.toolCount = r.toolSubset?.length ?? e.catalogSnapshot.tools.length;
+  delete copy.toolSubset;
+  delete copy.catalogResolved;
+  return copy;
+}
 export function context(e: Experiment, d: Dataset, r: Run) {
   const c = d.cases.find((x) => x.id === r.caseId)!;
   return {
-    run: r,
+    run: publicRun(r, e),
     input: c.input,
     plan: c.plan,
     referenceIds: c.referenceIds,
     catalog: e.catalog,
+    catalogTarget: e.catalogTarget,
     // A snapshot explains the conditions of a reference. Only evidence searches
     // grant citation rights to its individual recorded steps.
     referenceContexts: d.references
       .filter((ref) => c.referenceIds.includes(ref.id))
-      .map(({ id, systemPrompt, availableTools, catalogId }) => ({
+      .map(({ id, systemPrompt, availableTools }) => ({
         id,
         systemPrompt,
         availableTools,
-        catalogId,
       })),
     instructions: e.instructions ?? '',
     criteria: e.criteria,
@@ -224,6 +231,9 @@ export function cancel(e: Experiment) {
 }
 export function view(e: Experiment) {
   const details = { ...e };
+  delete details.catalogSnapshot;
+  delete details.launchHash;
+  details.runs = e.runs.map((r) => publicRun(r, e));
   delete details.lease;
   delete details.jobId;
   delete details.catalogLookups;

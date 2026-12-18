@@ -36,11 +36,12 @@ The service runs independently of Devic. This repository contains the host adapt
 
 ## Evaluate tools that require discovery
 
-Use **Tool catalogs** to freeze an authorized version, try private searches and
-expand individual definitions. Attach its ID to a dataset reference or choose
-a target catalog when launching an experiment. The timeline shows the tools
-visible before each turn and the source of each discovery reply. A supervisor
-can compare an agent's search with other queries without changing the run.
+Each experiment owns a Smart Tools catalog for one agent. Prepare an
+experiment draft to search during planning or include the catalog at launch.
+Choose run subsets by case, model and repetition. Open **Smart Tools** on
+the experiment to see the full index. In **Runs**, select the tool count to
+inspect a specific subset. The timeline shows the tools visible before each
+turn. Private searches never change what is loaded.
 See the [catalog protocol](API.md#tool-catalogs) and [CLI guide](cli/README.md#tool-catalogs).
 The default ranker runs locally. Any host can implement the discovery controls.
 

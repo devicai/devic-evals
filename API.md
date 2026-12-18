@@ -12,63 +12,110 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 
 ## Tool catalogs
 
-Authors can `POST /catalogs` with an immutable snapshot. The returned summary
-includes a scoped ID, tool count, initial names, groups (up to 30) and version.
-Identical submissions in the same scope reuse the ID. Use the ID for all links.
-Keep credentials, transport settings and private reasoning out of definitions.
+Each experiment owns one frozen Smart Tools catalog. The catalog belongs to the
+target agent or assistant. Dataset references describe historical conditions
+independently. They never select the target's catalog. Existing experiments
+with a stored catalog ID can still read their original snapshot through
+their experiment. The former standalone catalog endpoints have been removed.
+
+### Plan before launch
+
+Authors can create a draft with `POST /experiments/drafts` and an
+`Idempotency-Key`. This reserves the experiment ID without creating runs.
+The response includes the experiment ID, name, status and catalog identity.
+Use the draft ID as the experiment ID when searching. For example, submit
+the following draft using an authorized export with credentials removed.
 
 ```json
 {
-  "name": "Directory",
-  "version": "v1",
-  "initiallyLoaded": [],
-  "tools": [{
-    "name": "find_contact",
-    "group": "Directory",
-    "description": "Find a contact by email",
-    "inputSchema": {"type":"object","required":["email"]}
-  }]
+  "name": "Directory discovery",
+  "catalog": {
+    "name": "Directory",
+    "version": "v1",
+    "target": {"kind":"agent","target":"directory-agent"},
+    "mode": "replay",
+    "initiallyLoaded": [],
+    "tools": [
+      {"name":"find_contact","group":"Directory","description":"Find by email",
+       "inputSchema":{"type":"object","required":["email"]}},
+      {"name":"list_contacts","group":"Directory"}
+    ]
+  }
 }
 ```
 
-Authors and readers can plan before launching. Use `GET /catalogs?offset=0&limit=20`
-for summaries and `POST /catalogs/:id/query` for private lookups. A supervisor-only
-key needs a live `x-evals-lease` and both `experimentId` and `runId` in the body
-for every lookup. It can access only the target, run and assigned reference catalogs.
-All five operations leave the executor and the evidence read list unchanged.
+Launch via `POST /experiments` with the usual plan, the same key and name
+and `draftId` equal to the returned experiment ID. The draft is promoted
+atomically. For one-step creation put the same `catalog` object directly
+in the launch plan and omit `draftId`. A catalog ID alone is invalid.
+An optional `target` pins the host identity. Otherwise the first native
+binding sets it. A later host with a different kind or target is rejected.
+
+### Select the tools for each run
+
+Add `toolSubsets` to the launch plan when supplying a catalog or draft.
+This example gives the second repetition one tool and the third none.
+
+```json
+[
+  {"caseId":"lookup","repetition":2,"tools":["find_contact"]},
+  {"caseId":"lookup","repetition":3,"tools":[]}
+]
+```
+
+Each rule requires a case ID. Optional `model` and one-based `repetition`
+narrow the match. Unmatched runs inherit the full catalog. Duplicate names,
+unknown tools, rules matching no run and overlapping rules are rejected.
+Initial tools are intersected with this set. A subset limits eligibility
+even after a load. An empty subset still allows the host's built-in controls.
+The experiment view reports each run's `toolCount` without carrying the index.
+
+### Private lookups
+
+Use `POST /experiments/:id/catalog/query` with an author or reader key to
+plan or review. Add `runId` to any query for the effective subset. A
+supervisor-only key needs both `runId` and a live `x-evals-lease`.
+The internal evaluator always queries the current run. All operations
+leave the executor and the evidence read list unchanged.
 
 | Body fields | Result |
 |---|---|
-| `{"op":"summary"}` | Snapshot metadata |
-| `{"op":"search","query":"email","page":1,"limit":5}` | Ranked names, groups and short descriptions. Limit 1–25, default 10. Empty query browses the index |
+| `{"op":"summary"}` | Snapshot metadata, initial tools and count |
+| `{"op":"search","query":"email","page":1,"limit":5}` | Ranked names, groups and short descriptions. Limit 1–25, default 10 |
 | `{"op":"describe","names":["find_contact"]}` | Definitions for 1–10 exact names |
-| `{"op":"state","experimentId":"…","runId":"…","turn":3}` | Loaded and discovered names immediately **before** turn 3 |
-| `{"op":"replay","experimentId":"…","runId":"…","turn":1}` | Actual search arguments, names, source and output at turn 1. Returns 404 if missing |
+| `{"op":"state","runId":"…","turn":3}` | Loaded and discovered names immediately before turn 3 |
+| `{"op":"replay","runId":"…","turn":1}` | Observed search arguments, names, source and output at turn 1 |
 
-For state and replay, add `referenceId` to interpret the number as a one-based
-reference step. A reference can carry `catalogId` in place of inline `availableTools`.
-On each reference step, keep the exact args and output and optionally include
-`control: {kind:"search"|"load"|"remove", names:string[], source:"recorded"|"native"|"recomputed"}`.
-Use the names actually returned, admitted or removed. Missing captures cannot establish
-the tool set. A state inferred from control history is only as complete as that history.
+With `state` or `replay`, add `referenceId` to inspect a one-based step in
+a reference assigned to the case. Reference steps retain historical evidence
+even if the current run has different grants. Record the original arguments,
+output and optional `control: {kind:"search"|"load"|"remove",names:string[],source:"recorded"|"native"|"recomputed"}`.
+Historical state starts from recorded available tools. When these are missing,
+`initialToolsKnown:false` means only subsequent loads are known. State inferred
+from controls depends on capture completeness. A historical
+page cannot establish the capabilities of a new run.
 
-An experiment can select `catalog: {id, mode:"replay"|"dynamic"}`. The host reads
-the selection with the run input. Only the host can fetch the full selected snapshot
-at `GET /experiments/:id/runs/:runId/catalog`. Replay supplies recorded search pages
-from the matching reference named by `case.plan.replayReferenceId` or the sole
-matching reference. An ambiguous reference supplies no pages. The host checks
-authorization and exact query and pagination before reuse. Label any fresh fallback
-`recomputed`. Dynamic runs use the host's discovery logic. Neither mode enables
-business calls. An unbound host can register its own snapshot and attach its
-ID to the turn.
+### Host resolution
 
-Send `catalogId` and `visibleTools` (names in the model request) on each turn.
-A host-resolved call uses the step control shape plus `control.output`. Supervisors
-still grade it and reply with `output:null`. The service preserves the authoritative
-control output. Only business outputs come from the supervisor. The internal
-supervisor can request `{"catalogQuery":{"id":"…","op":"search","query":"email"}}`
-or any other lookup during a turn or run grade. The six lookups per event are
-shared with evidence reads. Lookup results expire after that event.
+Before assembling the first model request, an authorized Smart Tools host
+can call `POST /experiments/:id/runs/:runId/catalog/resolve` with
+`{target:{kind,target},snapshot:{name,version,provider?,initiallyLoaded,tools}}`.
+When launch omitted the catalog, the first host capture freezes it. The
+first capture must cover all tools needed across the experiment. Later
+resolutions can only narrow the eligible tools to current host permissions.
+Preconfigure the full snapshot if the initial run already has reduced grants.
+The host can also read the effective snapshot at
+`GET /experiments/:id/runs/:runId/catalog`. Hosts must recheck current
+authorization before every injection.
+
+Replay returns eligible recorded pages from `case.plan.replayReferenceId`
+or the sole assigned reference. The host checks query and pagination.
+Label fresh fallback pages `recomputed`. Dynamic runs use host discovery.
+Send `catalogId` and `visibleTools` on turns and include `control.output`
+on host-resolved calls. Supervisors grade these with `output:null` and
+simulate business replies. The service preserves host control outputs.
+The internal evaluator can request `{"catalogQuery":{"id":"…","op":"search","query":"email"}}`.
+It shares six lookups per event with evidence reads.
 
 ### Optional ranking provider
 

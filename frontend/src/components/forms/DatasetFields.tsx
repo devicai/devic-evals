@@ -109,13 +109,6 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                     <Input.TextArea autoSize={{ minRows: 2, maxRows: 8 }} />
                   </Form.Item>
                   <Form.Item
-                    label="Catalog ID"
-                    name={[field.name, 'catalogId']}
-                    extra="Use a frozen catalog instead of inline definitions for on-demand discovery."
-                  >
-                    <Input allowClear />
-                  </Form.Item>
-                  <Form.Item
                     label="Available tools (JSON)"
                     name={[field.name, 'availableTools']}
                     extra="Include tools that were offered but never called. Leave blank if unknown. Use [] if none were available."

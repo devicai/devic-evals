@@ -36,24 +36,30 @@ export class ApiController {
       internalEnabled: !!this.cfg.supervisor?.enabled,
     };
   }
-  @Access(...permissions.createCatalog)
-  @Input('createCatalog')
-  @Post('catalogs')
-  createCatalog(@Caller() a: Actor, @Body() body: unknown) {
-    return this.evaluations.createCatalog(a, body);
-  }
-  @Access(...permissions.catalogs)
-  @Get('catalogs')
-  catalogs(@Caller() a: Actor, @Query('limit') limit?: string, @Query('offset') offset?: string) {
-    return this.evaluations.catalogs(a, limit, offset);
+  @Access(...permissions.draft)
+  @Input('draft')
+  @Post('experiments/drafts')
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  draft(@Caller() a: Actor, @Body() body: unknown, @Headers('idempotency-key') token: string) {
+    return this.evaluations.draft(a, body, token);
   }
   @Access(...permissions.queryCatalog)
   @LeaseHeader(false)
   @Input('queryCatalog', 'query')
   @HttpCode(200)
-  @Post('catalogs/:id/query')
+  @Post('experiments/:id/catalog/query')
   queryCatalog(@Caller() a: Actor, @Param('id') id: string, @Body() body: unknown) {
     return this.evaluations.queryCatalog(a, id, body);
+  }
+  @Access(...permissions.hostCatalog)
+  @Post('experiments/:id/runs/:run/catalog/resolve')
+  resolveCatalog(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Body() body: unknown,
+  ) {
+    return this.evaluations.resolveCatalog(a, id, run, body);
   }
   @Access(...permissions.hostCatalog)
   @Get('experiments/:id/runs/:run/catalog')

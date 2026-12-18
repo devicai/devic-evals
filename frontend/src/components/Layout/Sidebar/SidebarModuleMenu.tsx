@@ -28,9 +28,7 @@ export function SidebarModuleMenu({ searchText, defaultExpanded = true }: Props)
   const { session, canRead } = useSession();
   // Sections that this key or this installation cannot use are left out.
   const sections = MODULE_CONFIG.sections.filter(({ key }) =>
-    key === 'mcp'
-      ? session?.mcpEnabled
-      : !['datasets', 'catalogs'].includes(key) || !session || canRead,
+    key === 'mcp' ? session?.mcpEnabled : key !== 'datasets' || !session || canRead,
   );
 
   const textColor = '#B3B3B3';

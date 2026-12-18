@@ -187,11 +187,6 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
           </Space>
         </details>
       )}
-      {turn.catalogId && (
-        <Link className="link" to={`/catalogs/${encodeURIComponent(turn.catalogId)}`}>
-          Explore available tools →
-        </Link>
-      )}
       {turn.calls.map((call) => {
         const reply = decision?.replies.find((item) => item.id === call.id);
         return (

@@ -59,6 +59,7 @@ export interface Turn {
 }
 
 export interface Run {
+  toolCount?: number;
   id: string;
   caseId: string;
   model: string;
@@ -116,7 +117,15 @@ export interface Billing {
 }
 
 export interface ExperimentInput {
-  catalog?: { id: string; mode: 'dynamic' | 'replay' };
+  catalog?: {
+    name: string;
+    version: string;
+    mode: 'dynamic' | 'replay';
+    tools: CatalogTool[];
+    initiallyLoaded: string[];
+    target?: { kind: string; target: string };
+  };
+  toolSubsets?: { caseId: string; model?: string; repetition?: number; tools: string[] }[];
   name: string;
   datasetId: string;
   mode: 'external' | 'internal';
@@ -129,7 +138,8 @@ export interface ExperimentInput {
 }
 
 export interface Experiment extends ExperimentSummary {
-  catalog?: ExperimentInput['catalog'];
+  catalog?: { id: string; mode: 'dynamic' | 'replay' };
+  catalogTarget?: { kind: string; target: string };
   billing?: Billing & { runs: Record<string, Billing> };
   runs: Run[];
   runSchema: Json;
@@ -162,7 +172,6 @@ export interface DatasetInput {
   }[];
   references: {
     id: string;
-    catalogId?: string;
     systemPrompt?: string;
     availableTools?: { name: string; description?: string; inputSchema?: Json }[];
     steps: { tool: string; args: unknown; output: unknown; control?: Discovery }[];
@@ -388,9 +397,5 @@ export type CatalogTool = {
   group?: string;
   inputSchema?: Json;
 };
-export const listCatalogs = (signal: AbortSignal, offset = 0, limit = 100) =>
-  read<Page<CatalogSummary>>(`/catalogs?limit=${limit}&offset=${offset}`, signal);
-export const createCatalog = (body: unknown) =>
-  write<CatalogSummary>('/catalogs', { method: 'POST', body });
-export const queryCatalog = <T>(catalogId: string, body: unknown, signal: AbortSignal) =>
-  write<T>(`/catalogs/${id(catalogId)}/query`, { method: 'POST', body, signal });
+export const queryCatalog = <T>(experimentId: string, body: unknown, signal: AbortSignal) =>
+  write<T>(`/experiments/${id(experimentId)}/catalog/query`, { method: 'POST', body, signal });

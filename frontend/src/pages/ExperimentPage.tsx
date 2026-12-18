@@ -1,13 +1,9 @@
+import { ExperimentCatalog } from './ExperimentCatalog';
 import { UsageSummary } from '../components/evaluation/UsageSummary';
 import { useState } from 'react';
 import { Alert, App, Button, Card, Space, Tabs, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router';
-import {
-  cancelExperiment,
-  retryExperiment,
-  type ApiError,
-  type Experiment,
-} from '../api';
+import { cancelExperiment, retryExperiment, type ApiError, type Experiment } from '../api';
 import { JsonView } from '../components/evaluation/JsonView';
 import { PageHeader } from '../components/PageHeader';
 import { RunsTable } from '../components/evaluation/RunsTable';
@@ -33,10 +29,7 @@ function Setup({ experiment }: { experiment: Experiment }) {
         <JsonView value={experiment.runSchema} label="Run result schema" />
       </Card>
       <Card title="Schema of the experiment result">
-        <JsonView
-          value={experiment.experimentSchema}
-          label="Experiment result schema"
-        />
+        <JsonView value={experiment.experimentSchema} label="Experiment result schema" />
       </Card>
     </Space>
   );
@@ -78,8 +71,7 @@ function ExperimentPage() {
       okText: 'Cancel experiment',
       okButtonProps: { danger: true },
       cancelText: 'Keep it running',
-      onOk: () =>
-        change(() => cancelExperiment(experiment.id), 'Experiment cancelled'),
+      onOk: () => change(() => cancelExperiment(experiment.id), 'Experiment cancelled'),
     });
 
   const [params, setParams] = useSearchParams();
@@ -94,6 +86,17 @@ function ExperimentPage() {
       label: `Runs (${experiment.runs.length})`,
       children: <RunsTable experiment={experiment} />,
     },
+    ...(canRead && experiment.catalog
+      ? [
+          {
+            key: 'catalog',
+            label: 'Smart Tools',
+            children: (
+              <ExperimentCatalog id={experiment.id} target={experiment.catalogTarget?.target} />
+            ),
+          },
+        ]
+      : []),
     {
       key: 'setup',
       label: 'Setup',
@@ -114,10 +117,7 @@ function ExperimentPage() {
             Created {formatDate(experiment.createdAt)}.{' '}
             {experiment.mode === 'internal' ? 'Internal' : 'External'} supervisor.{' '}
             {canRead && (
-              <Link
-                className="link"
-                to={`/datasets/${encodeURIComponent(experiment.datasetId)}`}
-              >
+              <Link className="link" to={`/datasets/${encodeURIComponent(experiment.datasetId)}`}>
                 See the dataset
               </Link>
             )}
@@ -144,9 +144,7 @@ function ExperimentPage() {
               <Button
                 size="small"
                 loading={busy}
-                onClick={() =>
-                  change(() => retryExperiment(experiment.id), 'Supervisor resumed')
-                }
+                onClick={() => change(() => retryExperiment(experiment.id), 'Supervisor resumed')}
               >
                 Resume
               </Button>
@@ -157,9 +155,7 @@ function ExperimentPage() {
       <UsageSummary billing={experiment.billing} />
       <Tabs
         activeKey={tabs.some(({ key }) => key === tab) ? tab : 'summary'}
-        onChange={(key) =>
-          setParams(key === 'summary' ? {} : { tab: key }, { replace: true })
-        }
+        onChange={(key) => setParams(key === 'summary' ? {} : { tab: key }, { replace: true })}
         items={tabs}
       />
     </>

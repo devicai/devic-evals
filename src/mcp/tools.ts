@@ -1,4 +1,4 @@
-import { catalogInput, catalogQuery, control, binding } from '../catalog';
+import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { Actor } from '../access';
@@ -73,28 +73,20 @@ function tool<T extends z.ZodRawShape>(
 
 export const tools = [
   tool(
-    'catalogs',
-    'list_catalogs',
-    'List frozen tool catalogs without definitions.',
-    false,
-    page,
-    (s, a, p) => s.catalogs(a, String(p.limit ?? 20), String(p.offset ?? 0)),
-  ),
-  tool(
-    'createCatalog',
-    'create_catalog',
-    'Freeze a versioned tool catalog. No tools execute.',
+    'draft',
+    'draft_experiment',
+    'Prepare an experiment with its own catalog before finalizing the dataset. Reuse its ID and idempotency key at launch.',
     true,
-    catalogInput.shape,
-    (s, a, p) => s.createCatalog(a, p),
+    { idempotencyKey: id, ...draftSchema.shape },
+    (s, a, { idempotencyKey, ...input }) => s.draft(a, input, idempotencyKey),
   ),
   tool(
     'queryCatalog',
     'query_catalog',
-    'Inspect a summary, search, describe selected schemas, or read state and replay searches at a turn. A supervisor must supply a lease plus experimentId and runId in query.',
+    'Inspect a summary, search, describe selected schemas, or read state and replay searches at a turn. A supervisor must supply a lease and put runId in query.',
     false,
-    { catalogId: id, query: catalogQuery, leaseId: id.optional() },
-    (s, a, p) => s.queryCatalog(a, p.catalogId, p.query),
+    { experimentId: id, query: catalogQuery, leaseId: id.optional() },
+    (s, a, p) => s.queryCatalog(a, p.experimentId, p.query),
   ),
   tool(
     'datasets',
@@ -125,7 +117,6 @@ export const tools = [
       references: z.array(
         z.strictObject({
           id,
-          catalogId: id.optional(),
           systemPrompt: z.string().optional(),
           availableTools: z
             .array(
@@ -174,7 +165,9 @@ export const tools = [
       idempotencyKey: id,
       name: id,
       datasetId: id,
-      catalog: binding.optional(),
+      catalog: catalogPlan.optional(),
+      draftId: id.optional(),
+      toolSubsets: subsetSchema.optional(),
       models: z.array(id),
       mode: z.enum(['internal', 'external']),
       repetitions: z.number().int().positive(),

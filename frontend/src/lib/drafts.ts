@@ -21,7 +21,6 @@ export interface DatasetDraft {
   }[];
   references: {
     id: string;
-    catalogId?: string;
     systemPrompt?: string;
     availableTools?: string;
     steps: { tool: string; control?: string; args: ValueDraft; output: ValueDraft }[];
@@ -70,7 +69,6 @@ export const toDataset = (draft: DatasetDraft): DatasetInput => ({
   })),
   references: (draft.references ?? []).map((reference) => ({
     id: reference.id,
-    ...(reference.catalogId ? { catalogId: reference.catalogId } : {}),
     ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
     ...(reference.availableTools?.trim()
       ? { availableTools: JSON.parse(reference.availableTools) }
@@ -94,7 +92,6 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
   })),
   references: dataset.references.map((reference) => ({
     id: reference.id,
-    ...(reference.catalogId ? { catalogId: reference.catalogId } : {}),
     ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
     ...(reference.availableTools
       ? { availableTools: JSON.stringify(reference.availableTools, null, 2) }
@@ -154,9 +151,7 @@ export function datasetProblems(value: unknown): string[] {
   references.forEach((reference: unknown, index) => {
     const where = `Reference ${index + 1}`;
     if (!isObject(reference)) return problems.push(`${where} must be an object.`);
-    check(reference, where, ['id', 'steps'], ['systemPrompt', 'availableTools', 'catalogId']);
-    if ('catalogId' in reference && (!isName(reference.catalogId) || 'availableTools' in reference))
-      problems.push('Use either a catalog ID or inline tools.');
+    check(reference, where, ['id', 'steps'], ['systemPrompt', 'availableTools']);
     if ('systemPrompt' in reference && typeof reference.systemPrompt !== 'string') {
       problems.push(`${where} needs a system prompt in plain text.`);
     }

@@ -1,6 +1,8 @@
+import { useSession } from '../context/SessionContext';
+import { ExperimentCatalog } from './ExperimentCatalog';
 import { UsageSummary } from '../components/evaluation/UsageSummary';
 import { Alert, Card, Result, Space, Tabs } from 'antd';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { getDataset } from '../api';
 import { JsonView, ObjectView } from '../components/evaluation/JsonView';
 import { PageHeader } from '../components/PageHeader';
@@ -14,7 +16,9 @@ import { formatCost, formatDuration, formatNumber } from '../lib/format';
 import { useExperiment } from './ExperimentLayout';
 
 function RunPage() {
+  const { canRead } = useSession();
   const { runId } = useParams();
+  const [params, setParams] = useSearchParams();
   const { experiment, resource } = useExperiment();
   const dataset = useResource(`dataset:${experiment.datasetId}`, (signal) =>
     getDataset(experiment.datasetId, signal),
@@ -36,9 +40,7 @@ function RunPage() {
   }
   const usage = runUsage(run);
   const item = dataset.data?.cases.find(({ id }) => id === run.caseId);
-  const references = dataset.data?.references.filter(({ id }) =>
-    item?.referenceIds.includes(id),
-  );
+  const references = dataset.data?.references.filter(({ id }) => item?.referenceIds.includes(id));
 
   return (
     <>
@@ -72,14 +74,39 @@ function RunPage() {
       <UsageSummary billing={experiment.billing?.runs[run.id]} />
       <Tabs
         key={run.id}
+        defaultActiveKey={
+          canRead && experiment.catalog && params.get('tab') === 'catalog' ? 'catalog' : 'timeline'
+        }
+        onChange={(key) => setParams(key === 'catalog' ? { tab: key } : {}, { replace: true })}
         items={[
           {
             key: 'timeline',
             label: 'Timeline',
-            children: (
-              <Timeline run={run} input={item?.input} dataset={dataset.data} />
-            ),
+            children: <Timeline run={run} input={item?.input} dataset={dataset.data} />,
           },
+          ...(canRead && experiment.catalog
+            ? [
+                {
+                  key: 'catalog',
+                  label:
+                    'Smart Tools' + (run.toolCount !== undefined ? ' (' + run.toolCount + ')' : ''),
+                  children: (
+                    <>
+                      <div style={{ marginBottom: 12 }}>
+                        <Link className="link" to={experimentPath + '?tab=catalog'}>
+                          View full experiment catalog →
+                        </Link>
+                      </div>
+                      <ExperimentCatalog
+                        id={experiment.id}
+                        runId={run.id}
+                        target={experiment.catalogTarget?.target}
+                      />
+                    </>
+                  ),
+                },
+              ]
+            : []),
           {
             key: 'result',
             label: 'Result',

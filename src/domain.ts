@@ -3,7 +3,7 @@ import {
   ConflictException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { binding, control, parse, type Binding, type Control } from './catalog';
+import { control, parse, type Target, type Catalog, type Binding, type Control } from './catalog';
 import Ajv, { ValidateFunction } from 'ajv/dist/2020';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -16,7 +16,6 @@ export interface Step {
   output: unknown;
 }
 export interface Reference {
-  catalogId?: string;
   id: string;
   systemPrompt?: string;
   /** Omitted means unknown. An empty list means no tools were offered. */
@@ -59,6 +58,9 @@ export interface Decision {
   patch?: Json;
 }
 export interface Run {
+  toolSubset?: string[];
+  catalogResolved?: boolean;
+  toolCount?: number;
   id: string;
   caseId: string;
   model: string;
@@ -110,6 +112,9 @@ export interface Plan {
   instructions?: string;
 }
 export interface Experiment extends Plan {
+  catalogSnapshot?: Catalog;
+  catalogTarget?: Target;
+  launchHash?: string;
   id: string;
   createdAt: string;
   status: 'running' | 'grading' | 'completed' | 'review_required' | 'cancelled';
@@ -166,12 +171,7 @@ export function dataset(d: unknown): Dataset {
   const refs = new Set<string>(),
     cases = new Set<string>();
   for (const ref of d.references) {
-    fields(ref, 'id steps systemPrompt availableTools catalogId');
-    if (ref.catalogId !== undefined)
-      assert(
-        string(ref.catalogId) && ref.availableTools === undefined,
-        'Use a catalog ID or inline tools',
-      );
+    fields(ref, 'id steps systemPrompt availableTools');
     assert(string(ref.id) && !refs.has(ref.id) && Array.isArray(ref.steps), 'Invalid reference');
     if ('systemPrompt' in ref) {
       assert(typeof ref.systemPrompt === 'string', 'Expected reference system prompt text');
@@ -247,9 +247,9 @@ const ops: Record<string, (x: number, y: number) => boolean> = {
 export function experiment(p: unknown, d: Dataset, id: string): Experiment {
   fields(
     p,
-    'name datasetId models repetitions mode runSchema experimentSchema criteria instructions catalog',
+    'name datasetId models repetitions mode runSchema experimentSchema criteria instructions',
   );
-  if (p.catalog !== undefined) parse(binding, p.catalog);
+
   assert(
     string(p.name) &&
       p.datasetId === d.id &&
