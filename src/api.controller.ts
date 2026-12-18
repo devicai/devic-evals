@@ -1,5 +1,5 @@
 import { Input, LeaseHeader } from './openapi';
-import { ApiHeader } from '@nestjs/swagger';
+import { ApiHeader, ApiBody } from '@nestjs/swagger';
 import {
   Body,
   Controller,
@@ -87,6 +87,33 @@ export class ApiController {
     return this.evaluations.input(a, id, run);
   }
   @Access(...permissions.submit)
+  @Post('experiments/:id/runs/:run/start')
+  @ApiHeader({ name: 'x-evals-host', required: true })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['executionId', 'kind', 'target', 'provider', 'model'],
+      properties: {
+        executionId: { type: 'string' },
+        kind: { type: 'string' },
+        target: { type: 'string' },
+        provider: { type: 'string' },
+        model: { type: 'string' },
+        finalTool: { type: 'string' },
+      },
+    },
+  })
+  start(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Body() body: unknown,
+    @Headers('x-evals-host') key: string,
+  ) {
+    return this.evaluations.start(a, id, run, body, key);
+  }
+  @Access(...permissions.submit)
+  @ApiHeader({ name: 'x-evals-host', required: false })
   @Input('submit', 'turn')
   @Post('experiments/:id/runs/:run/turns')
   submit(
@@ -94,8 +121,9 @@ export class ApiController {
     @Param('id') id: string,
     @Param('run') run: string,
     @Body() body: unknown,
+    @Headers('x-evals-host') key?: string,
   ) {
-    return this.evaluations.submit(a, id, run, body);
+    return this.evaluations.submit(a, id, run, body, key);
   }
   @Access(...permissions.output)
   @Get('experiments/:id/runs/:run/turns/:turnId/output')

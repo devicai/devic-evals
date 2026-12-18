@@ -52,6 +52,16 @@ export interface Run {
   model: string;
   repetition: number;
   status: 'ready' | 'waiting' | 'grading' | 'completed' | 'cancelled';
+  host?: {
+    executionId: string;
+    kind: string;
+    target: string;
+    provider: string;
+    model: string;
+    finalTool?: string;
+    startedAt: string;
+    keyDigest: string;
+  };
   turns: Turn[];
   state: Json;
   readSteps: string[];
@@ -298,7 +308,9 @@ export function turn(run: Run, x: unknown): Turn {
       typeof x.text === 'string' &&
       typeof x.final === 'boolean' &&
       Array.isArray(x.calls) &&
-      (!x.final || !x.calls.length),
+      (!x.final ||
+        !x.calls.length ||
+        (x.calls.length === 1 && !!run.host?.finalTool && x.calls[0]?.tool === run.host.finalTool)),
     'Invalid assistant message',
   );
   for (const c of x.calls) {
