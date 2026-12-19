@@ -1,6 +1,6 @@
-import { Link } from 'react-router';
 import { evidencePath, resolveEvidence, sameOutput } from '../../lib/evidence';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { Link } from 'react-router';
 import { Popover, Space, Tag, Typography, theme } from 'antd';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -169,7 +169,19 @@ function SimulatedReply({ reply, dataset }: { reply: Reply; dataset?: Dataset })
   );
 }
 
-function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
+function TurnEntries({
+  turn,
+  dataset,
+  callRef,
+  onBack,
+}: {
+  turn: Turn;
+  dataset?: Dataset;
+  /** Set on the call that the address points to. */
+  callRef: (id: string) => TargetProps;
+  /** Set on the turn that the address points to. */
+  onBack?: () => void;
+}) {
   const { usage, decision } = turn;
   return (
     <>
@@ -210,7 +222,7 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
       {turn.calls.map((call) => {
         const reply = decision?.replies.find((item) => item.id === call.id);
         return (
-          <div key={call.id} style={{ display: 'grid', gap: 12 }}>
+          <div key={call.id} {...callRef(call.id)}>
             <Entry
               nested
               icon={faWrench}
@@ -262,6 +274,13 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
             <VerdictTag verdict={decision?.verdict ?? 'pending'} />
           </>
         }
+        extra={
+          onBack && (
+            <button type="button" className="plain-button link mark-link" onClick={onBack}>
+              Back to the map of turns
+            </button>
+          )
+        }
       >
         <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {decision?.observation ?? <Text type="secondary">This turn has no decision yet</Text>}
@@ -277,8 +296,66 @@ function TurnEntries({ turn, dataset }: { turn: Turn; dataset?: Dataset }) {
   );
 }
 
-export function Timeline({ run, input, dataset }: { run: Run; input: unknown; dataset?: Dataset }) {
+interface TargetProps {
+  ref?: Ref<HTMLDivElement>;
+  tabIndex?: number;
+  className?: string;
+  'aria-current'?: 'step';
+  style: CSSProperties;
+}
+
+export interface TimelineTarget {
+  turn: number;
+  call?: string;
+  /** Changes with every request, so that asking again for the same turn scrolls again. */
+  request: string;
+}
+
+export function Timeline({
+  run,
+  input,
+  dataset,
+  target,
+  onBack,
+}: {
+  run: Run;
+  input: unknown;
+  dataset?: Dataset;
+  target?: TimelineTarget;
+  onBack?: () => void;
+}) {
   const { token } = theme.useToken();
+  const element = useRef<HTMLDivElement>(null);
+  const seen = useRef<string>(undefined);
+  const turn = run.turns.find((item) => item.seq === target?.turn);
+  const call = turn?.calls.find((item) => item.id === target?.call);
+  const request = turn && target.request;
+  const loaded = dataset !== undefined;
+
+  useEffect(() => {
+    if (!request || !element.current) return;
+    // The case arrives later and moves the page. Follow only if the reader has not moved on.
+    if (seen.current === request && document.activeElement !== element.current) return;
+    seen.current = request;
+    element.current.focus({ preventScroll: true });
+    element.current.scrollIntoView({ block: 'start' });
+  }, [request, loaded]);
+
+  const mark = (selected: boolean, style: CSSProperties): TargetProps =>
+    selected
+      ? {
+          ref: element,
+          tabIndex: -1,
+          className: 'timeline-target',
+          'aria-current': 'step',
+          style: {
+            ...style,
+            // Drawn outside the box, so that selecting a turn does not move the page.
+            boxShadow: `0 0 0 8px ${token.colorBgContainer}, 0 0 0 10px ${token.colorPrimary}`,
+          },
+        }
+      : { style };
+
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
       {input !== undefined && (
@@ -286,18 +363,25 @@ export function Timeline({ run, input, dataset }: { run: Run; input: unknown; da
           <JsonView value={input} label="Initial input" />
         </Entry>
       )}
-      {run.turns.map((turn) => (
+      {run.turns.map((item) => (
         <section
-          key={turn.id}
-          aria-label={`Turn ${turn.seq}`}
-          style={{
+          key={item.id}
+          aria-label={`Turn ${item.seq}`}
+          {...mark(item === turn && !call, {
             display: 'grid',
             gap: 12,
             paddingTop: 16,
             borderTop: `1px solid ${token.colorBorderSecondary}`,
-          }}
+          })}
         >
-          <TurnEntries turn={turn} dataset={dataset} />
+          <TurnEntries
+            turn={item}
+            dataset={dataset}
+            onBack={item === turn ? onBack : undefined}
+            callRef={(id) =>
+              mark(item === turn && id === call?.id, { display: 'grid', gap: 12 })
+            }
+          />
         </section>
       ))}
       {!run.turns.length && <Text type="secondary">The assistant has not answered yet</Text>}

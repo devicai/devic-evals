@@ -170,6 +170,20 @@ const finishedRuns = [
 ];
 const smallCancel = 'run-example-small-cancel-order';
 
+const meter = (tokens, cached, costUsd) => ({ tokens, cached, costUsd });
+function bill(runs) {
+  const turns = runs.flatMap((item) => item.turns);
+  const tokens = turns.reduce((sum, { usage }) => sum + usage.inputTokens + usage.outputTokens, 0);
+  const cached = turns.reduce((sum, { usage }) => sum + usage.cachedTokens, 0);
+  const cost = turns.reduce((sum, { usage }) => sum + usage.costUsd, 0);
+  const supervisor = meter(2275 * runs.length, 1000 * runs.length, 0.003025 * runs.length);
+  return {
+    executor: meter(tokens, cached, cost),
+    supervisor,
+    combined: meter(tokens + supervisor.tokens, cached + supervisor.cached, cost + supervisor.costUsd),
+  };
+}
+
 const finished = {
   ...base,
   id: 'experiment-finished',
@@ -177,6 +191,10 @@ const finished = {
   status: 'completed',
   createdAt: at(10),
   runs: finishedRuns,
+  billing: {
+    ...bill(finishedRuns),
+    runs: Object.fromEntries(finishedRuns.map((item) => [item.id, bill([item])])),
+  },
   results: [
     ...finishedRuns.map((item) =>
       result(item.id, 1, { solved: true, notes: 'Answers the question' }),
@@ -305,6 +323,161 @@ const stopped = {
 };
 experiments.splice(1, 0, stopped);
 
+// Three runs of one model that only differ in the tools on offer. Nothing reported usage.
+const catalogTools = Array.from({ length: 31 }, (_, index) => ({
+  name: ['search_tools', 'get_order'][index] ?? `synthetic_tool_${index + 1}`,
+  group: index < 2 ? 'orders' : 'other',
+  description: 'Synthetic tool',
+}));
+const toolsRun = (toolCount, repetition, verdicts) => ({
+  id: `run-tools-${toolCount}`,
+  caseId: 'late-order',
+  model: 'example-large',
+  repetition,
+  status: 'completed',
+  toolCount,
+  state: {},
+  turns: verdicts.map((verdict, index) => {
+    const final = index === verdicts.length - 1;
+    const search = index === 0 && toolCount > 1;
+    const calls = final
+      ? []
+      : [
+          search
+            ? {
+                id: `call-${index}`,
+                tool: 'search_tools',
+                args: { query: 'order status' },
+                control: {
+                  kind: 'search',
+                  names: ['get_order'],
+                  source: 'native',
+                  output: { names: ['get_order'] },
+                },
+              }
+            : { id: `call-${index}`, tool: 'get_order', args: { orderId: 'A-100' } },
+        ];
+    return {
+      id: `turn-${index + 1}`,
+      seq: index + 1,
+      text: final ? 'The new delivery date is 17 January 2030.' : 'Let me check.',
+      calls,
+      final,
+      decision: {
+        verdict,
+        observation:
+          verdict === 'pass'
+            ? 'The step is correct.'
+            : 'Gives the new date but does not say that the order is delayed.',
+        replies: calls.map((call) => ({
+          id: call.id,
+          output: call.control?.output ?? dataset.references[0].steps[0].output,
+          evidence: call.control ? undefined : ['orders:1'],
+        })),
+      },
+    };
+  }),
+});
+const toolRuns = [
+  toolsRun(31, 1, ['pass', 'pass', 'review']),
+  toolsRun(2, 2, ['pass', 'pass', 'pass']),
+  toolsRun(1, 3, ['pass', 'review']),
+];
+const unknown = { tokens: null, cached: null, costUsd: null };
+const noBill = { executor: unknown, supervisor: unknown, combined: unknown };
+experiments.unshift({
+  ...base,
+  id: 'experiment-tools',
+  name: 'Order support: how many tools',
+  status: 'completed',
+  createdAt: at(50),
+  models: ['example-large'],
+  repetitions: 3,
+  criteria: [],
+  catalog: { id: 'catalog-synthetic', mode: 'dynamic' },
+  runs: toolRuns,
+  results: [
+    ...toolRuns.map((item) => result(item.id, 1, { quality: 'clear', notes: 'Finds the order' })),
+    result('experiment', 1, {
+      conclusion: 'The assistant finds the order with any set of tools, but leaves out the delay.',
+    }),
+  ],
+  billing: { ...noBill, runs: Object.fromEntries(toolRuns.map(({ id }) => [id, noBill])) },
+  balance: {
+    metrics: [
+      {
+        model: 'example-large',
+        runs: 3,
+        passRate: 100 / 3,
+        costUsd: null,
+        tokens: null,
+        cachedTokens: null,
+        latencyP95Ms: null,
+      },
+    ],
+    checks: [],
+    approved: null,
+  },
+});
+
+// Many cases, repetitions and turns, still running and with partial usage.
+const largeModels = ['example-large', 'example-small', 'example-with-a-rather-long-name-v2'];
+const largeRuns = Array.from({ length: 24 }, (_, c) =>
+  largeModels.flatMap((model, m) =>
+    Array.from({ length: 5 }, (_, n) => {
+      const seed = c * 7 + m * 3 + n * 5;
+      const open = c > 20;
+      const length = c === 0 && n === 0 ? 60 : 2 + (seed % 6);
+      return {
+        id: `run-large-${c}-${m}-${n}`,
+        caseId: `case-${c + 1}-${c % 3 ? 'returns' : 'delivery-address-change-after-dispatch'}`,
+        model,
+        repetition: n + 1,
+        status: open ? (seed % 2 ? 'waiting' : 'ready') : 'completed',
+        state: {},
+        turns: Array.from({ length: open ? seed % 2 : length }, (_, t) => ({
+          id: `turn-${t + 1}`,
+          seq: t + 1,
+          text: 'Synthetic step',
+          calls:
+            t === length - 1
+              ? []
+              : Array.from({ length: 1 + ((seed + t) % 3) }, (_, k) => ({
+                  id: `call-${t}-${k}`,
+                  tool: `synthetic_tool_${1 + ((t + k * 2) % 11)}`,
+                  args: { step: t },
+                })),
+          final: t === length - 1,
+          usage: seed % 4 ? usage(900 + 120 * t + seed * 10, 0.001 * (3 - m), 400 + seed * 9) : undefined,
+          decision: open
+            ? undefined
+            : {
+                verdict: (seed + t) % 23 === 0 ? 'fail' : (seed + t) % 17 === 0 ? 'review' : 'pass',
+                observation: 'Synthetic observation about this step.',
+                replies: [],
+              },
+        })),
+      };
+    }),
+  ),
+).flat();
+experiments.unshift({
+  ...base,
+  id: 'experiment-large',
+  name: 'Order support: full matrix',
+  status: 'running',
+  createdAt: at(55),
+  models: largeModels,
+  repetitions: 5,
+  runs: largeRuns,
+  results: largeRuns
+    .filter((item) => item.status === 'completed')
+    .map((item, index) =>
+      result(item.id, 1, { solved: index % 4 > 0, score: index % 6, notes: `Note ${index}` }),
+    ),
+  balance: null,
+});
+
 const datasets = [dataset];
 
 const tool = (name, write, description) => ({ name, write, description });
@@ -396,11 +569,35 @@ function createExperiment(body, token) {
   return created;
 }
 
+/** Reading a catalog uses POST, but readers can do it too. */
+function queryCatalog(experiment, { op, runId, query = '', names = [], page = 1, limit = 10 }) {
+  need(experiment.catalog, 404, 'This experiment has no catalog');
+  const count = runId ? find(experiment.runs, runId).toolCount : catalogTools.length;
+  const own = count === 1 ? [catalogTools[1]] : catalogTools.slice(0, count);
+  if (op === 'summary') {
+    return {
+      id: experiment.catalog.id,
+      name: 'Synthetic tools',
+      version: '1',
+      provider: 'synthetic',
+      totalTools: own.length,
+      initiallyLoaded: own.slice(0, 1).map((item) => item.name),
+      groups: [...new Set(own.map((item) => item.group))],
+    };
+  }
+  if (op === 'describe') return { tools: own.filter((item) => names.includes(item.name)) };
+  const found = own.filter((item) => item.name.includes(query));
+  return { tools: found.slice((page - 1) * limit, page * limit), total: found.length };
+}
+
 function handle({ method, parts, query, body, headers }) {
   const roles = auth ? KEYS[headers['x-api-key']] : KEYS['synthetic-author-key'];
   need(roles, 401, 'Invalid service credential');
-  need(method === 'GET' || roles.includes('author'), 403, 'Forbidden');
   const [kind, id, action] = parts;
+  if (method === 'POST' && action === 'catalog' && parts[3] === 'query') {
+    return queryCatalog(find(experiments, id), body);
+  }
+  need(method === 'GET' || roles.includes('author'), 403, 'Forbidden');
   const route = `${method} ${kind}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
   const page = (list, shape) => {
     const offset = Number(query.get('offset') ?? 0);

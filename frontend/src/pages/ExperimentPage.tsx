@@ -1,5 +1,4 @@
 import { ExperimentCatalog } from './ExperimentCatalog';
-import { UsageSummary } from '../components/evaluation/UsageSummary';
 import { useState } from 'react';
 import { Alert, App, Button, Card, Space, Tabs, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router';
@@ -152,7 +151,6 @@ function ExperimentPage() {
           }
         />
       )}
-      <UsageSummary billing={experiment.billing} />
       <Tabs
         activeKey={tabs.some(({ key }) => key === tab) ? tab : 'summary'}
         onChange={(key) => setParams(key === 'summary' ? {} : { tab: key }, { replace: true })}
