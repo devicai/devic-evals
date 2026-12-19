@@ -1,20 +1,26 @@
-import { UsageSummary } from '../components/evaluation/UsageSummary';
+import { useSession } from '../context/SessionContext';
+import { ExperimentCatalog } from './ExperimentCatalog';
 import { Alert, Card, Result, Space, Tabs } from 'antd';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { getDataset } from '../api';
 import { JsonView, ObjectView } from '../components/evaluation/JsonView';
 import { PageHeader } from '../components/PageHeader';
 import { ReferenceSteps } from '../components/evaluation/ReferenceSteps';
 import { ResultVersions } from '../components/evaluation/ResultVersions';
+import { focusTurnMap, RunOverview, type OpenTurn } from '../components/evaluation/RunOverview';
 import { StatusTag } from '../components/evaluation/Tags';
 import { Timeline } from '../components/evaluation/Timeline';
 import { useResource } from '../hooks/useResource';
-import { runUsage } from '../lib/evaluation';
+import { runUsage, versionsOf } from '../lib/evaluation';
 import { formatCost, formatDuration, formatNumber } from '../lib/format';
+import { runDetails } from '../lib/visual';
 import { useExperiment } from './ExperimentLayout';
 
 function RunPage() {
+  const { canRead } = useSession();
   const { runId } = useParams();
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const { experiment, resource } = useExperiment();
   const dataset = useResource(`dataset:${experiment.datasetId}`, (signal) =>
     getDataset(experiment.datasetId, signal),
@@ -35,10 +41,17 @@ function RunPage() {
     );
   }
   const usage = runUsage(run);
+  const [result] = versionsOf(experiment.results, run.id);
+  const turn = Number(params.get('turn')) || undefined;
+  const open: OpenTurn = (seq, call) =>
+    setParams({ turn: String(seq), ...(call ? { call } : {}) }, { replace: true });
+  const showTab = (key: string) =>
+    setParams(key === 'timeline' ? {} : { tab: key }, { replace: true });
+  const tabs = ['timeline', 'result', 'state', 'case'];
+  if (canRead && experiment.catalog) tabs.push('catalog');
+  const tab = params.get('tab');
   const item = dataset.data?.cases.find(({ id }) => id === run.caseId);
-  const references = dataset.data?.references.filter(({ id }) =>
-    item?.referenceIds.includes(id),
-  );
+  const references = dataset.data?.references.filter(({ id }) => item?.referenceIds.includes(id));
 
   return (
     <>
@@ -51,7 +64,7 @@ function RunPage() {
         title={run.caseId}
         tag={<StatusTag status={run.status} />}
         details={[
-          `${run.model}, repetition ${run.repetition}.`,
+          `${run.model}, ${runDetails(run)}.`,
           usage.measured > 0 &&
             `${formatNumber(usage.inputTokens + usage.outputTokens)} tokens, ${formatCost(usage.costUsd)}, ${formatDuration(usage.latencyMs)}.`,
           usage.measured < usage.turns &&
@@ -69,17 +82,57 @@ function RunPage() {
           description={dataset.error.message}
         />
       )}
-      <UsageSummary billing={experiment.billing?.runs[run.id]} />
+      <RunOverview
+        run={run}
+        billing={experiment.billing?.runs[run.id]}
+        resultVersion={result?.version}
+        selected={turn}
+        onOpen={open}
+        onResult={() => showTab('result')}
+      />
       <Tabs
         key={run.id}
+        activeKey={tabs.includes(tab) ? tab : 'timeline'}
+        onChange={showTab}
         items={[
           {
             key: 'timeline',
             label: 'Timeline',
             children: (
-              <Timeline run={run} input={item?.input} dataset={dataset.data} />
+              <Timeline
+                run={run}
+                input={item?.input}
+                onBack={() => focusTurnMap(turn)}
+                dataset={dataset.data}
+                target={
+                  turn && { turn, call: params.get('call') ?? undefined, request: location.key }
+                }
+              />
             ),
           },
+          ...(canRead && experiment.catalog
+            ? [
+                {
+                  key: 'catalog',
+                  label:
+                    'Smart Tools' + (run.toolCount !== undefined ? ' (' + run.toolCount + ')' : ''),
+                  children: (
+                    <>
+                      <div style={{ marginBottom: 12 }}>
+                        <Link className="link" to={experimentPath + '?tab=catalog'}>
+                          View full experiment catalog →
+                        </Link>
+                      </div>
+                      <ExperimentCatalog
+                        id={experiment.id}
+                        runId={run.id}
+                        target={experiment.catalogTarget?.target}
+                      />
+                    </>
+                  ),
+                },
+              ]
+            : []),
           {
             key: 'result',
             label: 'Result',

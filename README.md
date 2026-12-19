@@ -30,7 +30,20 @@ To supervise manually, run `node examples/demo.mjs` instead of the smoke test. G
 3. Tag executions in your host with the experiment and run IDs. Keep its inference loop, settings, permissions and metering. Bind the [HTTP adapter](examples/host.mjs) at the tool dispatch boundary **before any side effect**. Call `input()` and submit every assistant message using `exchange(turn)`, including text-only messages and the final turn. Only simulated outputs go back into the conversation. Stop or retry the same turn on errors. Never fall back to live tools.
 4. An external supervisor can resume from each run's history, read evidence and supply judgments via the CLI. The internal supervisor reconstructs that context for each model call. The frontend shows decisions, simulated replies, costs, results and revision history. Use the result schemas to request evidence-backed recommendations for prompts and tools.
 
+A runtime can reserve a new run with `POST /experiments/{id}/runs/{run}/start` before invoking a model. Send `executionId`, `kind`, `target`, `model`, `provider` and optionally `finalTool` as JSON. Generate a fresh random UUID for the `x-evals-host` header and keep it private. Only the winning host can submit turns, using the same header on every POST to `turns`. A competing launch returns 409. A single call to the declared final tool can carry `final: true` and still requires a simulated reply. Existing unbound hosts keep the text-only final turn contract. If a host is lost, cancel the experiment and launch a fresh one.
+
 The service runs independently of Devic. This repository contains the host adapter and a scripted host. Connecting an actual runtime, selecting its model and isolating non-tool side effects such as notifications, memory or webhooks are responsibilities of the integrator.
+
+## Evaluate tools that require discovery
+
+Each experiment owns a Smart Tools catalog for one agent. Prepare an
+experiment draft to search during planning or include the catalog at launch.
+Choose run subsets by case, model and repetition. Open **Smart Tools** on
+the experiment to see the full index. In **Runs**, select the tool count to
+inspect a specific subset. The timeline shows the tools visible before each
+turn. Private searches never change what is loaded.
+See the [catalog protocol](API.md#tool-catalogs) and [CLI guide](cli/README.md#tool-catalogs).
+The default ranker runs locally. Any host can implement the discovery controls.
 
 ## Local development
 

@@ -22,26 +22,15 @@ function Steps({ reference }: { reference: number }) {
       {(steps, { add, remove }) => (
         <>
           {steps.map((step, index) => (
-            <ItemCard
-              key={step.key}
-              title={`Step ${index + 1}`}
-              onRemove={() => remove(step.name)}
-            >
+            <ItemCard key={step.key} title={`Step ${index + 1}`} onRemove={() => remove(step.name)}>
               <Form.Item
                 label="Tool"
                 name={[step.name, 'tool']}
-                rules={[
-                  { required: true, whitespace: true, message: 'Enter the tool name' },
-                ]}
+                rules={[{ required: true, whitespace: true, message: 'Enter the tool name' }]}
               >
                 <Input placeholder="get_order" />
               </Form.Item>
-              <Form.Item
-                label="Arguments"
-                name={[step.name, 'args']}
-                rules={[valueRule]}
-                required
-              >
+              <Form.Item label="Arguments" name={[step.name, 'args']} rules={[valueRule]} required>
                 <ValueInput label="Arguments" />
               </Form.Item>
               <Form.Item
@@ -52,6 +41,27 @@ function Steps({ reference }: { reference: number }) {
                 style={{ marginBottom: 0 }}
               >
                 <ValueInput label="Output" />
+              </Form.Item>
+              <Form.Item
+                label="Discovery event (optional JSON)"
+                name={[step.name, 'control']}
+                rules={[
+                  {
+                    async validator(_, value?: string) {
+                      if (value?.trim())
+                        try {
+                          JSON.parse(value);
+                        } catch {
+                          throw new Error('Invalid event JSON');
+                        }
+                    },
+                  },
+                ]}
+              >
+                <Input.TextArea
+                  autoSize
+                  placeholder={'{"kind":"search","names":["get_order"],"source":"recorded"}'}
+                />
               </Form.Item>
             </ItemCard>
           ))}
@@ -66,9 +76,7 @@ function Steps({ reference }: { reference: number }) {
 
 export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
   const references = Form.useWatch('references', form);
-  const referenceIds = [
-    ...new Set((references ?? []).map((item) => item?.id).filter(Boolean)),
-  ];
+  const referenceIds = [...new Set((references ?? []).map((item) => item?.id).filter(Boolean))];
 
   return (
     <>
@@ -78,8 +86,8 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
 
       <Card title="Reference runs" style={{ marginBottom: 12 }}>
         <p style={{ marginTop: 0 }}>
-          Record the instructions and tools that the agent actually received during
-          each run. Remove credentials and personal data.
+          Record the instructions and tools that the agent actually received during each run. Remove
+          credentials and personal data.
         </p>
         <Form.List name="references">
           {(fields, { add, remove }) => (
@@ -104,23 +112,27 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                     label="Available tools (JSON)"
                     name={[field.name, 'availableTools']}
                     extra="Include tools that were offered but never called. Leave blank if unknown. Use [] if none were available."
-                    rules={[{
-                      async validator(_, value?: string) {
-                        if (!value?.trim()) return;
-                        let tools: unknown;
-                        try {
-                          tools = JSON.parse(value);
-                        } catch {
-                          throw new Error('Enter a JSON array of tools.');
-                        }
-                        const error = toolsProblem(tools);
-                        if (error) throw new Error(error);
+                    rules={[
+                      {
+                        async validator(_, value?: string) {
+                          if (!value?.trim()) return;
+                          let tools: unknown;
+                          try {
+                            tools = JSON.parse(value);
+                          } catch {
+                            throw new Error('Enter a JSON array of tools.');
+                          }
+                          const error = toolsProblem(tools);
+                          if (error) throw new Error(error);
+                        },
                       },
-                    }]}
+                    ]}
                   >
                     <Input.TextArea
                       autoSize={{ minRows: 2, maxRows: 8 }}
-                      placeholder={'[{"name":"get_order","description":"Look up an order","inputSchema":{"type":"object"}}]'}
+                      placeholder={
+                        '[{"name":"get_order","description":"Look up an order","inputSchema":{"type":"object"}}]'
+                      }
                     />
                   </Form.Item>
                   <Steps reference={field.name} />
@@ -179,9 +191,7 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                         validator: (_, value: string[] = []) => {
                           const gone = value.filter((id) => !referenceIds.includes(id));
                           return gone.length
-                            ? Promise.reject(
-                                new Error(`There is no reference ${gone.join(', ')}`),
-                              )
+                            ? Promise.reject(new Error(`There is no reference ${gone.join(', ')}`))
                             : Promise.resolve();
                         },
                       },

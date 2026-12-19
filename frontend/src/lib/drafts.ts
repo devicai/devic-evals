@@ -23,7 +23,7 @@ export interface DatasetDraft {
     id: string;
     systemPrompt?: string;
     availableTools?: string;
-    steps: { tool: string; args: ValueDraft; output: ValueDraft }[];
+    steps: { tool: string; control?: string; args: ValueDraft; output: ValueDraft }[];
   }[];
 }
 
@@ -31,15 +31,12 @@ export const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isName = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.trim().length > 0 &&
-  value.length <= MAX_NAME;
+  typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_NAME;
 
 const repeated = (values: unknown[]) =>
   values.find((value, index) => values.indexOf(value) !== index);
 
-export const bodySize = (value: unknown) =>
-  new TextEncoder().encode(JSON.stringify(value)).length;
+export const bodySize = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** Why a value cannot be sent, or undefined when it is right. */
 export function valueProblem(draft?: ValueDraft): string | undefined {
@@ -73,9 +70,12 @@ export const toDataset = (draft: DatasetDraft): DatasetInput => ({
   references: (draft.references ?? []).map((reference) => ({
     id: reference.id,
     ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
-    ...(reference.availableTools?.trim() ? { availableTools: JSON.parse(reference.availableTools) } : {}),
+    ...(reference.availableTools?.trim()
+      ? { availableTools: JSON.parse(reference.availableTools) }
+      : {}),
     steps: (reference.steps ?? []).map((step) => ({
       tool: step.tool,
+      ...(step.control?.trim() ? { control: JSON.parse(step.control) } : {}),
       args: readValue(step.args),
       output: readValue(step.output),
     })),
@@ -93,9 +93,12 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
   references: dataset.references.map((reference) => ({
     id: reference.id,
     ...(reference.systemPrompt !== undefined ? { systemPrompt: reference.systemPrompt } : {}),
-    ...(reference.availableTools ? { availableTools: JSON.stringify(reference.availableTools, null, 2) } : {}),
+    ...(reference.availableTools
+      ? { availableTools: JSON.stringify(reference.availableTools, null, 2) }
+      : {}),
     steps: reference.steps.map((step) => ({
       tool: step.tool,
+      ...(step.control ? { control: JSON.stringify(step.control, null, 2) } : {}),
       args: writeValue(step.args),
       output: writeValue(step.output),
     })),
@@ -109,10 +112,13 @@ export function toolsProblem(tools: unknown): string | undefined {
   if (!Array.isArray(tools)) return 'Available tools must be a JSON array.';
   const names = new Set<string>();
   for (const [index, tool] of tools.entries()) {
-    if (!isObject(tool) || !isName(tool.name) ||
-        unknownFields(tool, ['name', 'description', 'inputSchema']).length ||
-        ('description' in tool && typeof tool.description !== 'string') ||
-        ('inputSchema' in tool && !isObject(tool.inputSchema))) {
+    if (
+      !isObject(tool) ||
+      !isName(tool.name) ||
+      unknownFields(tool, ['name', 'description', 'inputSchema']).length ||
+      ('description' in tool && typeof tool.description !== 'string') ||
+      ('inputSchema' in tool && !isObject(tool.inputSchema))
+    ) {
       return `Tool ${index + 1} needs a name and may include a description and inputSchema object.`;
     }
     if (names.has(tool.name)) return `Repeated tool name "${tool.name}".`;
@@ -163,7 +169,16 @@ export function datasetProblems(value: unknown): string[] {
     reference.steps.forEach((step: unknown, position) => {
       const place = `${where}, step ${position + 1}`;
       if (!isObject(step)) return problems.push(`${place} must be an object.`);
-      check(step, place, ['tool', 'args', 'output']);
+      check(step, place, ['tool', 'args', 'output'], ['control']);
+      if (
+        'control' in step &&
+        (!isObject(step.control) ||
+          !Array.isArray(step.control.names) ||
+          !step.control.names.every(isName) ||
+          !['search', 'load', 'remove'].includes(String(step.control.kind)) ||
+          !['native', 'recorded', 'recomputed'].includes(String(step.control.source)))
+      )
+        problems.push(place + ' has invalid discovery metadata.');
       if ('tool' in step && !isName(step.tool)) {
         problems.push(`${place} needs a tool name.`);
       }
@@ -191,9 +206,7 @@ export function datasetProblems(value: unknown): string[] {
         if (!Array.isArray(item.referenceIds)) {
           return problems.push(`${where} needs a list in "referenceIds".`);
         }
-        const missing = item.referenceIds.filter(
-          (id) => !referenceIds.includes(id),
-        );
+        const missing = item.referenceIds.filter((id) => !referenceIds.includes(id));
         if (missing.length) {
           problems.push(`${where} uses unknown references: ${missing.join(', ')}.`);
         }
@@ -233,10 +246,7 @@ export function booleanPaths(text?: string): string[] {
     if (schema.type === 'boolean') return [path];
     return isObject(schema.properties)
       ? Object.entries(schema.properties).flatMap(([key, child]) =>
-          visit(
-            child,
-            `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`,
-          ),
+          visit(child, `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`),
         )
       : [];
   };

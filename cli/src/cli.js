@@ -4,6 +4,12 @@ import { CliError, readConfig, request, usageError } from './client.js';
 export const HELP = `devic-evals: supervise a Devic Evals experiment from any coding agent
 
 Usage
+  devic-evals draft <idempotencyKey>             < draft.json
+  devic-evals catalog summary <experimentId> [--run <id>]
+  devic-evals catalog search <experimentId> --query <text> [--page 1] [--limit 5] [--run <id>]
+  devic-evals catalog describe <experimentId> <name> [more names...] [--run <id>]
+  devic-evals catalog state <experimentId> --run <id> --turn <n> [--reference <id>]
+  devic-evals catalog replay <experimentId> --run <id> --turn <n> [--reference <id>]
   devic-evals freeze                            < dataset.json
   devic-evals launch <idempotencyKey>           < experiment.json
   devic-evals inspect <experimentId>
@@ -29,6 +35,10 @@ Options
   --timeout <seconds>       Time limit for the request. Default 30
 
 Input and output
+  draft      Prepare {name,catalog} before choosing a dataset. Launch with the
+             same key and draftId. Alternatively supply catalog at launch.
+  catalog    Each experiment owns one catalog. Pass --run to inspect its subset.
+             A supervisor-only key needs --run and EVALS_LEASE_ID.
   freeze     Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
   context    referenceContexts lists historical prompts and available tools
@@ -141,6 +151,17 @@ function seconds(raw, name, { min, max, integer }) {
 const experiment = (id, ...rest) => ['experiments', id, ...rest];
 
 const COMMANDS = {
+  draft: {
+    args: ['idempotencyKey'],
+    check: (body) => onlyKeys(body, ['name', 'catalog'], 'A draft'),
+    build: ([idempotencyKey], _options, body) => ({
+      method: 'POST',
+      path: ['experiments', 'drafts'],
+      lease: false,
+      idempotencyKey,
+      body,
+    }),
+  },
   freeze: {
     args: [],
     check: (body) => onlyKeys(body, ['name', 'cases', 'references'], 'A dataset'),
@@ -297,6 +318,7 @@ async function resolveSource(config, snapshot, [, runId, evidenceId], full, time
     position, stepCount: reference.steps.length,
     datasetPath: `/datasets/${encodeURIComponent(dataset.id)}?${new URLSearchParams({ evidence: evidenceId })}`,
     referenceContext: {
+
       id: reference.id,
       systemPrompt: reference.systemPrompt,
       availableTools: reference.availableTools,
@@ -309,9 +331,63 @@ async function resolveSource(config, snapshot, [, runId, evidenceId], full, time
   };
 }
 
+async function catalogCommand(rest, env) {
+  const [op, ...argv] = rest;
+  if (!op || rest.includes('--help') || op === 'help') return HELP;
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: Object.fromEntries(
+        ['query', 'limit', 'page', 'run', 'reference', 'turn', 'timeout'].map((k) => [
+          k,
+          { type: 'string' },
+        ]),
+      ),
+    });
+  } catch {
+    throw usageError('Invalid catalog options. Run devic-evals help');
+  }
+  const {
+    values: v,
+    positionals: [id, ...names],
+  } = parsed;
+  const cfg = readConfig(env);
+  const timeoutMs = seconds(v.timeout ?? '30', 'timeout', { min: 1, max: 300 }) * 1000;
+  const page = (key, max = Number.MAX_SAFE_INTEGER) =>
+    v[key] === undefined ? undefined : seconds(v[key], key, { min: 1, max, integer: true });
+  if (
+    !['summary', 'search', 'describe', 'state', 'replay'].includes(op) ||
+    !id ||
+    id === '.' ||
+    id === '..' ||
+    (op === 'describe' ? !names.length || names.length > 10 : names.length)
+  )
+    throw usageError('Invalid catalog operation, ID or tool names');
+  const body = {
+    op,
+    query: v.query,
+    names: names.length ? names : undefined,
+    limit: page('limit', 25),
+    page: page('page'),
+    runId: v.run,
+    turn: page('turn'),
+    referenceId: v.reference,
+  };
+  const opts = {
+    path: experiment(id, 'catalog', 'query'),
+    method: 'POST',
+    body,
+    lease: v.run ? 'optional' : false,
+  };
+  return JSON.stringify(await request(cfg, { ...opts, timeoutMs }), null, 2) + '\n';
+}
+
 async function run({ argv, env, stdin }) {
   const [name, ...rest] = argv;
   if (!name || ['help', '--help', '-h'].includes(name)) return HELP;
+  if (name === 'catalog') return catalogCommand(rest, env);
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   // Arguments are never echoed: one of them could be a misplaced secret.
   if (!command) throw usageError('Unknown command. Run devic-evals help');

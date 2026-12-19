@@ -10,9 +10,136 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
 - POST /cancel stops further work.
 
+## Tool catalogs
+
+Each experiment owns one frozen Smart Tools catalog. The catalog belongs to the
+target agent or assistant. Dataset references describe historical conditions
+independently. They never select the target's catalog. Existing experiments
+with a stored catalog ID can still read their original snapshot through
+their experiment. The former standalone catalog endpoints have been removed.
+
+### Plan before launch
+
+Authors can create a draft with `POST /experiments/drafts` and an
+`Idempotency-Key`. This reserves the experiment ID without creating runs.
+The response includes the experiment ID, name, status and catalog identity.
+Use the draft ID as the experiment ID when searching. For example, submit
+the following draft using an authorized export with credentials removed.
+
+```json
+{
+  "name": "Directory discovery",
+  "catalog": {
+    "name": "Directory",
+    "version": "v1",
+    "target": {"kind":"agent","target":"directory-agent"},
+    "mode": "replay",
+    "initiallyLoaded": [],
+    "tools": [
+      {"name":"find_contact","group":"Directory","description":"Find by email",
+       "inputSchema":{"type":"object","required":["email"]}},
+      {"name":"list_contacts","group":"Directory"}
+    ]
+  }
+}
+```
+
+Launch via `POST /experiments` with the usual plan, the same key and name
+and `draftId` equal to the returned experiment ID. The draft is promoted
+atomically. For one-step creation put the same `catalog` object directly
+in the launch plan and omit `draftId`. A catalog ID alone is invalid.
+An optional `target` pins the host identity. Otherwise the first native
+binding sets it. A later host with a different kind or target is rejected.
+
+### Select the tools for each run
+
+Add `toolSubsets` to the launch plan when supplying a catalog or draft.
+This example gives the second repetition one tool and the third none.
+
+```json
+[
+  {"caseId":"lookup","repetition":2,"tools":["find_contact"]},
+  {"caseId":"lookup","repetition":3,"tools":[]}
+]
+```
+
+Each rule requires a case ID. Optional `model` and one-based `repetition`
+narrow the match. Unmatched runs inherit the full catalog. Duplicate names,
+unknown tools, rules matching no run and overlapping rules are rejected.
+Initial tools are intersected with this set. A subset limits eligibility
+even after a load. An empty subset still allows the host's built-in controls.
+The experiment view reports each run's `toolCount` without carrying the index.
+
+### Private lookups
+
+Use `POST /experiments/:id/catalog/query` with an author or reader key to
+plan or review. Add `runId` to any query for the effective subset. A
+supervisor-only key needs both `runId` and a live `x-evals-lease`.
+The internal evaluator always queries the current run. All operations
+leave the executor and the evidence read list unchanged.
+
+| Body fields | Result |
+|---|---|
+| `{"op":"summary"}` | Snapshot metadata, initial tools and count |
+| `{"op":"search","query":"email","page":1,"limit":5}` | Ranked names, groups and short descriptions. Limit 1–25, default 10 |
+| `{"op":"describe","names":["find_contact"]}` | Definitions for 1–10 exact names |
+| `{"op":"state","runId":"…","turn":3}` | Loaded and discovered names immediately before turn 3 |
+| `{"op":"replay","runId":"…","turn":1}` | Observed search arguments, names, source and output at turn 1 |
+
+With `state` or `replay`, add `referenceId` to inspect a one-based step in
+a reference assigned to the case. Reference steps retain historical evidence
+even if the current run has different grants. Record the original arguments,
+output and optional `control: {kind:"search"|"load"|"remove",names:string[],source:"recorded"|"native"|"recomputed"}`.
+Historical state starts from recorded available tools. When these are missing,
+`initialToolsKnown:false` means only subsequent loads are known. State inferred
+from controls depends on capture completeness. A historical
+page cannot establish the capabilities of a new run.
+
+### Host resolution
+
+Before assembling the first model request, an authorized Smart Tools host
+can call `POST /experiments/:id/runs/:runId/catalog/resolve` with
+`{target:{kind,target},snapshot:{name,version,provider?,initiallyLoaded,tools}}`.
+When launch omitted the catalog, the first host capture freezes it. The
+first capture must cover all tools needed across the experiment. Later
+resolutions can only narrow the eligible tools to current host permissions.
+Preconfigure the full snapshot if the initial run already has reduced grants.
+The host can also read the effective snapshot at
+`GET /experiments/:id/runs/:runId/catalog`. Hosts must recheck current
+authorization before every injection.
+
+Replay returns eligible recorded pages from `case.plan.replayReferenceId`
+or the sole assigned reference. The host checks query and pagination.
+Label fresh fallback pages `recomputed`. Dynamic runs use host discovery.
+Send `catalogId` and `visibleTools` on turns and include `control.output`
+on host-resolved calls. Supervisors grade these with `output:null` and
+simulate business replies. The service preserves host control outputs.
+The internal evaluator can request `{"catalogQuery":{"id":"…","op":"search","query":"email"}}`.
+It shares six lookups per event with evidence reads.
+
+### Optional ranking provider
+
+Default `local` ranks words in names, groups and descriptions. Set a snapshot's
+`provider` to an administrator-defined alias for alternative ranking.
+
+```yaml
+catalogProviders:
+  directory:
+    endpoint: https://rank.example.invalid/tools
+    apiKey: ${CATALOG_RANK_KEY}
+    auth: api-key
+```
+
+Use a trusted HTTPS endpoint (loopback HTTP for development). It receives
+`POST` with `x-api-key` by default or `Authorization: Bearer` for `auth: bearer`, plus `{scope,catalogId,query,tools:[{name,group?,description?}]}`.
+The compact index includes descriptions up to 600 characters. It excludes
+schemas and history. The provider returns `{names:string[]}` or `{data:{names:string[]}}`.
+Unknown names, redirects and failed requests fail the lookup. A provider may
+bill for ranking. Its results are fresh searches and cannot prove past visibility.
+
 ## Host API
 
-- GET /runs/:runId/input returns only the initial input and model. The host keeps its original prompt and tools.
+- GET /runs/:runId/input returns the initial input, model and optional catalog selection. The host keeps its original prompt and tools.
 - POST /runs/:runId/turns appends one turn with a stable id, integer seq starting at 1, text, calls, final and optional usage. Include every assistant message. A terminal turn has no calls.
 - GET /runs/:runId/turns/:turnId/output returns `{ready:false}` or `{ready:true,replies:[{id,output}]}`. Wait until ready, never fall back to real tools. Only deliver replies to the executor.
 

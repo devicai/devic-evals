@@ -1,10 +1,5 @@
 import { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import {
-  faDatabase,
-  faFlask,
-  faPlug,
-  faVials,
-} from '@fortawesome/free-solid-svg-icons';
+import { faDatabase, faFlask, faPlug, faVials } from '@fortawesome/free-solid-svg-icons';
 
 /**
  * Module configuration.

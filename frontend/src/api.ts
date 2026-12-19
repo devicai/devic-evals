@@ -5,17 +5,8 @@ import { createKeyStore } from './lib/keyStore';
 export type Json = Record<string, unknown>;
 
 export type ExperimentStatus =
-  | 'running'
-  | 'grading'
-  | 'completed'
-  | 'review_required'
-  | 'cancelled';
-export type RunStatus =
-  | 'ready'
-  | 'waiting'
-  | 'grading'
-  | 'completed'
-  | 'cancelled';
+  'running' | 'grading' | 'completed' | 'review_required' | 'cancelled';
+export type RunStatus = 'ready' | 'waiting' | 'grading' | 'completed' | 'cancelled';
 export type Verdict = 'pass' | 'review' | 'fail';
 
 export interface ExperimentSummary {
@@ -50,17 +41,25 @@ export interface Decision {
   patch?: Json;
 }
 
+export interface Discovery {
+  kind: 'search' | 'load' | 'remove';
+  names: string[];
+  source: 'native' | 'recomputed' | 'recorded';
+}
 export interface Turn {
+  catalogId?: string;
+  visibleTools?: string[];
   id: string;
   seq: number;
   text: string;
-  calls: { id: string; tool: string; args: unknown }[];
+  calls: { id: string; tool: string; args: unknown; control?: Discovery & { output: unknown } }[];
   final: boolean;
   usage?: Usage;
   decision?: Decision;
 }
 
 export interface Run {
+  toolCount?: number;
   id: string;
   caseId: string;
   model: string;
@@ -118,6 +117,15 @@ export interface Billing {
 }
 
 export interface ExperimentInput {
+  catalog?: {
+    name: string;
+    version: string;
+    mode: 'dynamic' | 'replay';
+    tools: CatalogTool[];
+    initiallyLoaded: string[];
+    target?: { kind: string; target: string };
+  };
+  toolSubsets?: { caseId: string; model?: string; repetition?: number; tools: string[] }[];
   name: string;
   datasetId: string;
   mode: 'external' | 'internal';
@@ -130,6 +138,8 @@ export interface ExperimentInput {
 }
 
 export interface Experiment extends ExperimentSummary {
+  catalog?: { id: string; mode: 'dynamic' | 'replay' };
+  catalogTarget?: { kind: string; target: string };
   billing?: Billing & { runs: Record<string, Billing> };
   runs: Run[];
   runSchema: Json;
@@ -164,7 +174,7 @@ export interface DatasetInput {
     id: string;
     systemPrompt?: string;
     availableTools?: { name: string; description?: string; inputSchema?: Json }[];
-    steps: { tool: string; args: unknown; output: unknown }[];
+    steps: { tool: string; args: unknown; output: unknown; control?: Discovery }[];
   }[];
 }
 
@@ -305,8 +315,7 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return data as T;
 }
 
-const write = async <T>(path: string, options: Options) =>
-  (await send(path, options)).data as T;
+const write = async <T>(path: string, options: Options) => (await send(path, options)).data as T;
 
 const id = encodeURIComponent;
 
@@ -326,15 +335,8 @@ export async function getSession(signal: AbortSignal, candidate?: string): Promi
   };
 }
 
-export const listExperiments = (
-  limit: number,
-  offset: number,
-  signal: AbortSignal,
-) =>
-  read<Page<ExperimentSummary>>(
-    `/experiments?limit=${limit}&offset=${offset}`,
-    signal,
-  );
+export const listExperiments = (limit: number, offset: number, signal: AbortSignal) =>
+  read<Page<ExperimentSummary>>(`/experiments?limit=${limit}&offset=${offset}`, signal);
 
 export const getExperiment = (experimentId: string, signal: AbortSignal) =>
   read<Experiment>(`/experiments/${id(experimentId)}`, signal);
@@ -348,25 +350,17 @@ export const createExperiment = (body: ExperimentInput, token: string) =>
   });
 
 export const cancelExperiment = (experimentId: string) =>
-  write<{ status: ExperimentStatus }>(
-    `/experiments/${id(experimentId)}/cancel`,
-    { method: 'POST' },
-  );
+  write<{ status: ExperimentStatus }>(`/experiments/${id(experimentId)}/cancel`, {
+    method: 'POST',
+  });
 
 export const retryExperiment = (experimentId: string) =>
   write<{ status: ExperimentStatus }>(`/experiments/${id(experimentId)}/retry`, {
     method: 'POST',
   });
 
-export const listDatasets = (
-  limit: number,
-  offset: number,
-  signal: AbortSignal,
-) =>
-  read<Page<DatasetSummary>>(
-    `/datasets?limit=${limit}&offset=${offset}`,
-    signal,
-  );
+export const listDatasets = (limit: number, offset: number, signal: AbortSignal) =>
+  read<Page<DatasetSummary>>(`/datasets?limit=${limit}&offset=${offset}`, signal);
 
 export const getDataset = (datasetId: string, signal: AbortSignal) =>
   read<Dataset>(`/datasets/${id(datasetId)}`, signal);
@@ -377,17 +371,31 @@ export const createDataset = (body: DatasetInput) =>
 export const listMcpTools = (signal: AbortSignal) =>
   read<McpTool[]>('/mcp-profiles/available-tools', signal);
 
-export const listMcpProfiles = (signal: AbortSignal) =>
-  read<McpProfile[]>('/mcp-profiles', signal);
+export const listMcpProfiles = (signal: AbortSignal) => read<McpProfile[]>('/mcp-profiles', signal);
 
 export const createMcpProfile = (body: McpProfileInput) =>
   write<McpProfile>('/mcp-profiles', { method: 'POST', body });
 
-export const updateMcpProfile = (
-  profileId: string,
-  body: Partial<McpProfileInput>,
-) =>
+export const updateMcpProfile = (profileId: string, body: Partial<McpProfileInput>) =>
   write<McpProfile>(`/mcp-profiles/${id(profileId)}`, { method: 'PATCH', body });
 
 export const deleteMcpProfile = (profileId: string) =>
   write<void>(`/mcp-profiles/${id(profileId)}`, { method: 'DELETE' });
+
+export interface CatalogSummary {
+  id: string;
+  name: string;
+  version: string;
+  totalTools: number;
+  provider: string;
+  initiallyLoaded?: string[];
+  groups?: string[];
+}
+export type CatalogTool = {
+  name: string;
+  description?: string;
+  group?: string;
+  inputSchema?: Json;
+};
+export const queryCatalog = <T>(experimentId: string, body: unknown, signal: AbortSignal) =>
+  write<T>(`/experiments/${id(experimentId)}/catalog/query`, { method: 'POST', body, signal });

@@ -1,3 +1,4 @@
+import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { Actor } from '../access';
@@ -19,7 +20,7 @@ const usage = z.strictObject({
   costUsd: z.number(),
   latencyMs: z.number(),
 });
-const call = z.strictObject({ id, tool: id, args: z.unknown() });
+const call = z.strictObject({ id, tool: id, args: z.unknown(), control: control.optional() });
 const reply = z.strictObject({
   id,
   output: z.unknown(),
@@ -72,6 +73,22 @@ function tool<T extends z.ZodRawShape>(
 
 export const tools = [
   tool(
+    'draft',
+    'draft_experiment',
+    'Prepare an experiment with its own catalog before finalizing the dataset. Reuse its ID and idempotency key at launch.',
+    true,
+    { idempotencyKey: id, ...draftSchema.shape },
+    (s, a, { idempotencyKey, ...input }) => s.draft(a, input, idempotencyKey),
+  ),
+  tool(
+    'queryCatalog',
+    'query_catalog',
+    'Inspect a summary, search, describe selected schemas, or read state and replay searches at a turn. A supervisor must supply a lease and put runId in query.',
+    false,
+    { experimentId: id, query: catalogQuery, leaseId: id.optional() },
+    (s, a, p) => s.queryCatalog(a, p.experimentId, p.query),
+  ),
+  tool(
     'datasets',
     'list_datasets',
     'List immutable datasets in this workspace.',
@@ -110,7 +127,14 @@ export const tools = [
               }),
             )
             .optional(),
-          steps: z.array(z.strictObject({ tool: id, args: z.unknown(), output: z.unknown() })),
+          steps: z.array(
+            z.strictObject({
+              tool: id,
+              args: z.unknown(),
+              output: z.unknown(),
+              control: control.omit({ output: true }).optional(),
+            }),
+          ),
         }),
       ),
     },
@@ -141,6 +165,9 @@ export const tools = [
       idempotencyKey: id,
       name: id,
       datasetId: id,
+      catalog: catalogPlan.optional(),
+      draftId: id.optional(),
+      toolSubsets: subsetSchema.optional(),
       models: z.array(id),
       mode: z.enum(['internal', 'external']),
       repetitions: z.number().int().positive(),
@@ -202,6 +229,8 @@ export const tools = [
     {
       ...run,
       turn: z.strictObject({
+        catalogId: id.optional(),
+        visibleTools: z.array(id).optional(),
         id,
         seq: z.number().int(),
         text: z.string(),

@@ -32,6 +32,32 @@ Both accept the payloads in [API.md](../API.md). Use a new request ID for each e
 and preserve it on retries. `inspect <experimentId>` and `dataset <datasetId>` read
 snapshots with author or reader access. These commands do not send a lease.
 
+## Tool catalogs
+
+Each experiment has its own catalog. Authors can prepare a
+[draft](../API.md#tool-catalogs) before the dataset exists. Set
+`experiment` to the returned experiment ID. Use the same key and name
+with `draftId` in the launch plan. You can also launch directly with
+an embedded `catalog`. Define `toolSubsets` on the launch plan to limit
+specific runs, for example `[{"caseId":"lookup","repetition":2,"tools":[]}]`.
+
+```bash
+devic-evals draft "$key" < draft.json
+devic-evals catalog summary "$experiment"
+devic-evals catalog search "$experiment" --query email --limit 5 --page 1
+devic-evals catalog describe "$experiment" find_contact
+devic-evals launch "$key" < experiment.json
+devic-evals catalog search "$experiment" --run "$run" --query email
+devic-evals catalog state "$experiment" --run "$run" --turn 3
+devic-evals catalog replay "$experiment" --run "$run" --turn 1
+```
+
+A supervisor-only key needs `EVALS_LEASE_ID` and `--run` on every lookup.
+The run filter applies to summary, search and describe. Add
+`--reference "$reference"` to state or replay to read a historical step.
+State precedes the numbered action. Replay shows the actual page.
+Private searches never load anything or grant evidence IDs.
+
 ## Store and review the original conditions
 
 Before `freeze`, include the effective `systemPrompt` and `availableTools` on

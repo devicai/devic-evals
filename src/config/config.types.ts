@@ -1,4 +1,11 @@
+export interface CatalogProviderConfig {
+  endpoint: string;
+  apiKey: string;
+  auth?: 'api-key' | 'bearer';
+}
+
 export interface ModuleConfig {
+  catalogProviders?: Record<string, CatalogProviderConfig>;
   server: ServerConfig;
   mcp?: { enabled: boolean };
   leaseSeconds?: number;

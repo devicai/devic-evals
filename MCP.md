@@ -9,6 +9,22 @@ With `create_dataset`, include each reference's historical `systemPrompt` and
 `referenceContexts` to the supervisor. Read steps with `search_evidence`
 before citing them. See the [reference format](API.md#evidence-and-supervision).
 
+## Tool catalogs
+
+Use `draft_experiment` with `idempotencyKey`, `name` and the
+[experiment catalog](API.md#tool-catalogs) to plan before choosing the
+dataset. In `create_experiment`, reuse the key and name and pass the
+returned experiment ID as `draftId`. Alternatively provide `catalog`
+directly at launch. Optional `toolSubsets` limit matching runs by
+`caseId`, `model` and `repetition`. Unmatched runs inherit the catalog.
+
+For private planning use `query_catalog` with
+`{"experimentId":"…","query":{"op":"search","query":"email","limit":5}}`.
+Use `describe` to inspect selected schemas. For supervision include
+`leaseId` at the top level and `runId` inside `query` to restrict the
+lookup to the current run. Use `turn` for `state` or `replay`, plus
+`referenceId` for an original step. Grade controls with `output:null`.
+
 ## Connect
 
 1. Open MCP in the frontend and choose a profile or create one as an author. Copy its address, which ends in `/mcp/<profileId>`. Use the default URL to request all tools that the credential allows.
@@ -53,10 +69,10 @@ This key works only on MCP, applies the profile even on the base URL and rejects
 
 | Role | Tools |
 |---|---|
-| Author | `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
+| Author | `draft_experiment`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
 | Author or reader | `list_datasets`, `get_dataset` |
 | Any role | `list_experiments` |
-| Author, reader or supervisor | `get_experiment`, `get_results` |
+| Author, reader or supervisor | `query_catalog`, `get_experiment`, `get_results` |
 | Host | `get_run_input`, `submit_turn`, `get_turn_output` |
 | Supervisor | `claim_experiment`, `renew_lease`, `release_lease`, `next_event`, `get_run_context`, `search_evidence`, `respond_to_event` |
 | Supervisor externally, author internally | `revise_result` |

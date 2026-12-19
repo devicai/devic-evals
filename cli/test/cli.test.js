@@ -376,3 +376,23 @@ test('source respects dataset access denial', async () => {
   assert.equal(errorOf(res).status, 403);
   assert.equal(res.stdout, '');
 });
+
+test('catalog lookups use POST queries without exposing the lease during planning', async () => {
+  const search = await cli([
+    'catalog',
+    'search',
+    'fixture',
+    '--query',
+    'email lookup',
+    '--limit',
+    '3',
+  ]);
+  assert.equal(search.code, 0);
+  assert.equal(requests[0].url, '/api/v1/experiments/fixture/catalog/query');
+  assert.equal(requests[0].headers['x-evals-lease'], undefined);
+  assert.deepEqual(requests[0].body, { op: 'search', query: 'email lookup', limit: 3 });
+  const replay = await cli(['catalog', 'replay', 'fixture', '--run', 'r', '--turn', '3']);
+  assert.equal(replay.code, 0);
+  assert.equal(requests[1].headers['x-evals-lease'], LEASE);
+  assert.deepEqual(requests[1].body, { op: 'replay', runId: 'r', turn: 3 });
+});
