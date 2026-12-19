@@ -1,5 +1,6 @@
-import { Alert, Card, Space, Table, Tag, Typography } from 'antd';
-import type { Experiment } from '../../api';
+import type { ReactNode } from 'react';
+import { Alert, Card, Space, Table, Tag, Typography, theme } from 'antd';
+import type { Criterion, Experiment } from '../../api';
 import {
   countVerdicts,
   EXPERIMENT_SCOPE,
@@ -13,19 +14,55 @@ import {
   formatPercent,
   METRIC_LABELS,
 } from '../../lib/format';
+import { checkScale, experimentResult } from '../../lib/visual';
+import { CaseMatrix } from './CaseMatrix';
+import { ExperimentOverview } from './ExperimentOverview';
+import { Issues } from './Issues';
+import { Meter } from './Meter';
+import { ResultFields } from './ResultFields';
 import { ResultVersions } from './ResultVersions';
+import { RunUsageChart } from './RunUsageChart';
 import { BaselineTag, VerdictSummary } from './Tags';
+import { UsageSummary } from './UsageSummary';
 
 const { Text } = Typography;
+
+/** A value with a bar that compares it with the other models. */
+function Compared({
+  value,
+  part,
+  values,
+  children,
+}: {
+  value?: number | null;
+  part?: number | null;
+  values: (number | null | undefined)[];
+  children: ReactNode;
+}) {
+  const known = values.filter((item) => item != null);
+  const top = Math.max(0, ...known);
+  return (
+    <div style={{ minWidth: 110 }}>
+      {children}
+      {value != null && known.length > 1 && top > 0 && (
+        <Meter value={(100 * value) / top} part={(100 * (part ?? 0)) / top} />
+      )}
+    </div>
+  );
+}
 
 function Metrics({ experiment }: { experiment: Experiment }) {
   const { models, runs, balance } = experiment;
   const official = (model: string) =>
     balance?.metrics.find((item) => item.model === model);
   const baselineCost = official(models[0])?.costUsd ?? null;
+  const all = balance?.metrics ?? [];
+  const reported = runs.some((run) => run.turns.some((turn) => turn.usage));
+  // With one model and no usage, the overview already says everything this table has.
+  if (models.length < 2 && !reported) return null;
 
   return (
-    <Card title="Metrics by model">
+    <Card size="small" title="Metrics by model">
       <Table
         size="small"
         rowKey="model"
@@ -54,7 +91,12 @@ function Metrics({ experiment }: { experiment: Experiment }) {
           },
           {
             title: 'Pass rate',
-            render: (_, row) => formatPercent(row.metrics?.passRate),
+            render: (_, row) => (
+              <div style={{ minWidth: 110 }}>
+                {formatPercent(row.metrics?.passRate)}
+                {row.metrics && <Meter value={row.metrics.passRate} />}
+              </div>
+            ),
           },
           {
             title: 'Cost',
@@ -64,7 +106,7 @@ function Metrics({ experiment }: { experiment: Experiment }) {
                   ? null
                   : savings(baselineCost, row.metrics?.costUsd ?? null);
               return (
-                <>
+                <Compared value={row.metrics?.costUsd} values={all.map((item) => item.costUsd)}>
                   {formatCost(row.metrics?.costUsd)}
                   {saved !== null && saved !== 0 && (
                     <div>
@@ -74,14 +116,18 @@ function Metrics({ experiment }: { experiment: Experiment }) {
                       </Text>
                     </div>
                   )}
-                </>
+                </Compared>
               );
             },
           },
           {
             title: 'Tokens',
             render: (_, row) => (
-              <>
+              <Compared
+                value={row.metrics?.tokens}
+                part={row.metrics?.cachedTokens}
+                values={all.map((item) => item.tokens)}
+              >
                 {formatNumber(row.metrics?.tokens)}
                 {row.metrics?.cachedTokens != null && (
                   <div>
@@ -90,12 +136,19 @@ function Metrics({ experiment }: { experiment: Experiment }) {
                     </Text>
                   </div>
                 )}
-              </>
+              </Compared>
             ),
           },
           {
             title: 'Latency p95',
-            render: (_, row) => formatDuration(row.metrics?.latencyP95Ms),
+            render: (_, row) => (
+              <Compared
+                value={row.metrics?.latencyP95Ms}
+                values={all.map((item) => item.latencyP95Ms)}
+              >
+                {formatDuration(row.metrics?.latencyP95Ms)}
+              </Compared>
+            ),
           },
           {
             title: 'Turns',
@@ -116,6 +169,59 @@ function Metrics({ experiment }: { experiment: Experiment }) {
   );
 }
 
+/** The measured value as a bar, with a line at the required value. */
+function Bullet({
+  rule,
+  actual,
+  passed,
+}: {
+  rule: Criterion;
+  actual: number | null | undefined;
+  passed?: boolean;
+}) {
+  const { token } = theme.useToken();
+  const scale = checkScale(rule, actual);
+  if (!scale) return null;
+  const color = passed
+    ? token.colorSuccess
+    : rule.severity === 'warn'
+      ? token.colorWarning
+      : token.colorError;
+  return (
+    <div
+      aria-hidden
+      style={{
+        position: 'relative',
+        height: 6,
+        margin: '6px 0 4px',
+        borderRadius: 3,
+        backgroundColor: token.colorFillSecondary,
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          left: `${scale.from}%`,
+          width: `${scale.to - scale.from}%`,
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: color,
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: `clamp(0px, calc(${scale.threshold}% - 1px), calc(100% - 2px))`,
+          top: -4,
+          width: 2,
+          height: 14,
+          backgroundColor: token.colorText,
+        }}
+      />
+    </div>
+  );
+}
+
 function Criteria({ experiment }: { experiment: Experiment }) {
   const { balance, criteria, models } = experiment;
   const rows = balance
@@ -127,9 +233,11 @@ function Criteria({ experiment }: { experiment: Experiment }) {
         passed: undefined,
       }));
   const approved = balance?.approved;
+  if (!rows.length) return null;
 
   return (
-    <Card
+    <Card size="small"
+      id="criteria"
       title="Acceptance criteria"
       extra={
         approved != null && (
@@ -144,7 +252,6 @@ function Criteria({ experiment }: { experiment: Experiment }) {
         rowKey="key"
         pagination={false}
         scroll={{ x: 'max-content' }}
-        locale={{ emptyText: 'This experiment has no acceptance criteria' }}
         dataSource={rows.map((row, key) => ({ ...row, key }))}
         columns={[
           {
@@ -183,12 +290,16 @@ function Criteria({ experiment }: { experiment: Experiment }) {
           },
           {
             title: 'Actual',
-            render: (_, row) =>
-              row.actual === undefined
-                ? '—'
-                : row.actual === null
-                  ? 'Not measured'
-                  : formatMetric(row.metric, row.actual),
+            render: (_, row) => (
+              <div style={{ minWidth: 160 }}>
+                {row.actual === undefined
+                  ? '—'
+                  : row.actual === null
+                    ? 'Not measured'
+                    : formatMetric(row.metric, row.actual)}
+                <Bullet rule={row} actual={row.actual} passed={row.passed} />
+              </div>
+            ),
           },
           {
             title: 'Outcome',
@@ -205,6 +316,11 @@ function Criteria({ experiment }: { experiment: Experiment }) {
           },
         ]}
       />
+      {balance && (
+        <div style={{ marginTop: 8 }}>
+          <Text type="secondary">The line on each bar is the required value.</Text>
+        </div>
+      )}
     </Card>
   );
 }
@@ -220,19 +336,29 @@ export function Summary({ experiment }: { experiment: Experiment }) {
           description="After a run result is corrected, a supervisor has to revise the experiment result before it counts as completed."
         />
       )}
+      <ExperimentOverview experiment={experiment} />
+      <Issues experiment={experiment} />
       <Metrics experiment={experiment} />
-      <Criteria experiment={experiment} />
-      <Card title="Experiment result">
-        <ResultVersions
-          results={experiment.results}
-          scope={EXPERIMENT_SCOPE}
-          empty={
-            experiment.status === 'cancelled'
+      <Card size="small" id="experiment-result" title="Supervisor conclusion">
+        {experimentResult(experiment.results) ? (
+          <ResultVersions results={experiment.results} scope={EXPERIMENT_SCOPE} empty="" />
+        ) : (
+          <Text type="secondary">
+            {experiment.status === 'cancelled'
               ? 'The experiment was cancelled without a result'
-              : 'The supervisor writes this result when every run is completed'
-          }
-        />
+              : 'The supervisor writes this result when every run is completed'}
+          </Text>
+        )}
       </Card>
+      <CaseMatrix experiment={experiment} />
+      <ResultFields experiment={experiment} />
+      <Criteria experiment={experiment} />
+      {experiment.billing && (
+        <Card size="small" title="Cost of the evaluation">
+          <UsageSummary billing={experiment.billing} />
+        </Card>
+      )}
+      <RunUsageChart experiment={experiment} />
     </Space>
   );
 }

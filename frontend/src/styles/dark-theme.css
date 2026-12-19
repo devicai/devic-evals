@@ -19,6 +19,11 @@
     color: #d9d9d9;
   }
 
+  /* Row names stay visible while the map scrolls, so they need the color of the card. */
+  .turn-map th[scope='row'] {
+    background-color: #1f1f1f !important;
+  }
+
   /* --- Inputs --- */
   .ant-input,
   .ant-input-number,
