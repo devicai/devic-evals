@@ -173,6 +173,16 @@ schemas and history. The provider returns `{names:string[]}` or `{data:{names:st
 Unknown names, redirects and failed requests fail the lookup. A provider may
 bill for ranking. Its results are fresh searches and cannot prove past visibility.
 
+## Portable run adapters
+
+The [local CLI](cli/README.md#local-run-adapters) converts historical
+LangChain messages and OpenTraces records to a dataset request. Use a
+JSON Pointer map for other sources. For live runs, `adapt turn` produces
+a turn request and `adapt replies` converts ready output to native tool
+messages. `adapt transcript` accepts a leased run context. These offline
+transforms require no additional endpoints or permissions. The host
+remains responsible for [context management](#host-reporting).
+
 ## Host API
 
 - GET /runs/:runId/input returns the initial input, model and optional catalog selection. The host keeps its original prompt and tools.

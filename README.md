@@ -90,6 +90,21 @@ With the local API running and the environment above configured, run
 policies. The example scripts all metrics and one lost identifier so you can
 review a regression without calling a model.
 
+## Bring your own traces
+
+Convert [LangChain messages, OpenTraces sessions or custom JSON](cli/README.md#local-run-adapters)
+locally with Node 24. From the repository root, try the synthetic example.
+
+```bash
+node cli/bin/devic-evals.js adapt dataset --from langchain --name Books \
+  < examples/traces/langchain.json > draft.json
+```
+
+Review and complete the case plans before freezing the dataset. For live runs,
+the same CLI converts assistant turns and simulated tool replies in both
+directions. Your host applies context policies and supplies measurements.
+No framework SDK, Devic account or network is required for conversion.
+
 ## How to integrate a host
 
 1. Have an authoring agent inspect authorized historical executions in the source system. Record coverage, gaps, replay suitability, input, prompt, tools, event dependencies, expectations and relevant reference IDs in each case. The agent determines evidence sufficiency. The API checks that references exist.

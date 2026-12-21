@@ -1,0 +1,6 @@
+{
+  "id": "/key",
+  "input": "/request/question",
+  "steps": "/actions",
+  "step": { "tool": "/operation", "args": "/params", "output": "/result" }
+}

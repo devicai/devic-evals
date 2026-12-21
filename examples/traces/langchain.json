@@ -1,0 +1,27 @@
+{
+  "id": "books-1",
+  "tools": [
+    {
+      "name": "lookup",
+      "description": "Find a book by title",
+      "parameters": { "type": "object", "properties": { "title": { "type": "string" } } }
+    }
+  ],
+  "messages": [
+    { "type": "system", "data": { "content": "Look up each title and return its shelf." } },
+    { "type": "human", "data": { "content": "Where are A and B?" } },
+    {
+      "type": "ai",
+      "data": {
+        "content": "",
+        "tool_calls": [
+          { "id": "a", "name": "lookup", "args": { "title": "A" }, "type": "tool_call" },
+          { "id": "b", "name": "lookup", "args": { "title": "B" }, "type": "tool_call" }
+        ]
+      }
+    },
+    { "type": "tool", "data": { "tool_call_id": "b", "content": "Shelf 2" } },
+    { "type": "tool", "data": { "tool_call_id": "a", "content": "Shelf 1" } },
+    { "type": "ai", "data": { "content": "A is on shelf 1 and B on shelf 2." } }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "key": "books-3",
+  "request": { "question": "Where is A?" },
+  "actions": [{ "operation": "lookup", "params": { "title": "A" }, "result": "Shelf 1" }]
+}

@@ -16,7 +16,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "check": "node --check bin/devic-evals.js && node --check src/cli.js && node --check src/client.js",
+    "check": "node --check bin/devic-evals.js && node --check src/cli.js && node --check src/client.js && node --check src/adapt.js && node --check src/adapters.js",
     "test": "node --test"
   }
 }
