@@ -5,7 +5,7 @@ The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when a
 ## Datasets and experiments
 
 - POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
-- POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
+- POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],reasoningEfforts?:string[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
 - GET /experiments?limit=20&offset=0 lists summaries `{id,name,mode,status,createdAt,models,datasetId}`. GET /experiments/:id returns the summary plus `{runs,runSchema,experimentSchema,criteria,instructions,results,balance}`. The rest of the paths below are relative to /experiments/:id.
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
 - POST /cancel stops further work.
@@ -195,9 +195,53 @@ The experiment lease belongs to one API principal. It lasts 120 seconds by defau
 
 Internal mode uses the same decision and grading contract. Each inference sees the current run, previous decisions, state, plan, criteria, current event and all reference steps read for this run. The model may request up to six evidence searches per event before replying. Aggregate grading sees all run turns, results and the comparison. After three consecutive errors, inspect `internalError` on the experiment and use author-only `POST /experiments/:id/retry` to resume. Never reissue a pending call to a real tool.
 
+## Agent setup and reasoning effort
+
+A plan can include `"models":["original"],"reasoningEfforts":["inherit","medium","low"]`.
+Devic resolves `original` to the configured model. Omit the effort list to retain legacy behavior.
+Choose distinct values from `inherit`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
+Inherit keeps the target setting. None explicitly requests disabled reasoning on compatible models.
+The host validates model support. Check compatibility across all selected models before launch.
+
+Runs cross cases, repetitions, models and efforts, up to 500 runs. Each run and
+`GET /runs/:runId/input` keep the model ID and optional `reasoningEffort` separate.
+Metrics and checks use the same pair. The first model with the first level is the
+baseline. Each criterion defaults to the last model and last level independently.
+Set both `model` and `reasoningEffort` for intermediate candidates. Tool subsets
+scoped to a model apply consistently to all its effort levels.
+
+Before the first inference a host can reserve a run via `POST /runs/:runId/start`
+with a private `x-evals-host` value of at least 32 characters. Reuse the header on
+turn submissions. In addition to `executionId, kind, target, provider, model`
+and optional `finalTool`, the body accepts this initial snapshot:
+
+```json
+{
+  "setup": {
+    "baseModel": "example",
+    "baseReasoningEffort": "high",
+    "reasoningEffort": "low",
+    "systemPrompt": "Look up the requested record.",
+    "fixedTools": [{"name": "lookup", "description": "Find by ID", "inputSchema": {"type": "object"}}]
+  }
+}
+```
+
+The two base fields are optional. A null effort indicates provider default.
+Explicit levels require a matching reservation before turns can be submitted.
+For legacy plans hosts can still omit the snapshot. Report only public tool
+definitions and authorized instruction text. The snapshot is visible to experiment
+readers and supervisors and may be sent to a configured internal model. Exclude credentials.
+The fixed list includes initially visible controls and pins. Query the run catalog
+for eligible Smart Tools and inspect turn visibility for later changes.
+
+Read `agentSetups[run.host.setupId]` on the experiment or `agentSetup` in the
+leased run context. Shared snapshots are stored once per experiment. Absence means
+unknown. Historical reference prompts cannot establish the evaluated agent's setup.
+
 ## Comparison rules
 
-Each item in `criteria` accepts `{name,metric,op,value,model?,caseId?,severity?,path?}`. Operators are `>=`, `<=`, `==`, `!=`, `>` and `<`. The default model is the last in the list. Set `model` explicitly to gate each candidate in a larger sweep. Scope by case to protect a specific cohort. Here is a sample policy.
+Each item in `criteria` accepts `{name,metric,op,value,model?,reasoningEffort?,caseId?,severity?,path?}`. Operators are `>=`, `<=`, `==`, `!=`, `>` and `<`. The default model is the last in the list. Set `model` explicitly to gate each candidate in a larger sweep. Scope by case to protect a specific cohort. Here is a sample policy.
 
 ```json
 [

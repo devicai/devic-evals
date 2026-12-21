@@ -66,13 +66,13 @@ function Criterion({
           label="Metric"
           name={[name, 'metric']}
           extra={HELP[metric]}
-          dependencies={['models']}
+          dependencies={['models', 'reasoningEfforts']}
           rules={[
             { required: true, message: 'Choose a metric' },
             {
               validator: (_, value) =>
                 comparesModels(value) && models.length < 2
-                  ? Promise.reject(new Error('This metric needs at least two models'))
+                  ? Promise.reject(new Error('This metric needs at least two configurations'))
                   : Promise.resolve(),
             },
           ]}
@@ -134,21 +134,21 @@ function Criterion({
       </Col>
       <Col span={12}>
         <Form.Item
-          label="Model"
+          label="Configuration"
           name={[name, 'model']}
-          dependencies={['models', 'baseline', ['criteria', name, 'metric']]}
+          dependencies={['models', 'reasoningEfforts', 'baseline', ['criteria', name, 'metric']]}
           rules={[
             {
               validator: (_, value) => {
                 if (!value) return Promise.resolve();
                 if (!models.includes(value)) {
                   return Promise.reject(
-                    new Error('This model is not in the experiment'),
+                    new Error('This configuration is not in the experiment'),
                   );
                 }
                 return comparesModels(metric) && value === models[0]
                   ? Promise.reject(
-                      new Error('Choose a model other than the baseline'),
+                      new Error('Choose a configuration other than the baseline'),
                     )
                   : Promise.resolve();
               },

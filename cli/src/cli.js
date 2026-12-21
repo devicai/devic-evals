@@ -41,8 +41,12 @@ Input and output
              A supervisor-only key needs --run and EVALS_LEASE_ID.
   freeze     Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
-  context    referenceContexts lists historical prompts and available tools
-             for this case. Use the plan for the evaluated agent.
+  launch     Optional reasoningEfforts: ["inherit","low"] runs each model at
+             both settings. Compare against the first model and effort pair.
+  inspect    Resolve runs[].host.setupId in agentSetups for the initial prompt,
+             fixed tools and base/effective settings. Use catalog for Smart Tools.
+  context    agentSetup describes the first inference when captured.
+             referenceContexts describes historical runs, separately.
   source     Follow a reply.evidence ID (referenceId:step, starting at 1) to the
              recorded dataset call and output. --full includes all steps of that
              reference run. Requires reader or author access, without a lease.

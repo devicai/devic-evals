@@ -11,6 +11,7 @@ import {
   replayPages,
   type BoundRun,
 } from './catalog';
+import { setupSchema } from './agent-setup';
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
@@ -236,13 +237,15 @@ export class Evaluations {
     return {
       input: context(e, d, r).input,
       model: r.model,
+      ...(r.reasoningEffort ? { reasoningEffort: r.reasoningEffort } : {}),
       ...(e.catalog ? { catalog: e.catalog } : {}),
     };
   }
   // Bind once, under the same optimistic lock as turn submission. The host
   // supplies a random capability per invocation, never exposed in the trace.
   start(a: Actor, id: string, run: string, body: unknown, key: string) {
-    fields(body, 'executionId kind target provider model finalTool');
+    fields(body, 'executionId kind target provider model finalTool setup');
+    const setup = body.setup === undefined ? undefined : parse(setupSchema, body.setup);
     const { executionId, kind, target, provider, model, finalTool } = body;
     assert(
       string(executionId) &&
@@ -260,7 +263,26 @@ export class Evaluations {
       const r = findRun(e, run);
       conflict(!r.host && !r.turns.length && r.status === 'ready', 'Run already started');
       if (e.catalog) bindTarget(e, { kind, target });
+      if (setup && r.toolSubset && e.catalogSnapshot) {
+        const catalogNames = new Set(e.catalogSnapshot.tools.map((tool) => tool.name));
+        const allowed = new Set(r.toolSubset);
+        conflict(
+          setup.fixedTools.every((tool) => !catalogNames.has(tool.name) || allowed.has(tool.name)),
+          'Initial tool outside run subset',
+        );
+      }
+      if (r.reasoningEffort && r.model !== 'original')
+        conflict(model === r.model, 'Host did not apply the requested model');
+      if (r.reasoningEffort && r.reasoningEffort !== 'inherit') {
+        conflict(
+          setup?.reasoningEffort === r.reasoningEffort,
+          'Host did not apply the requested reasoning effort',
+        );
+      }
+      const setupId = setup && createHash('sha256').update(JSON.stringify(setup)).digest('hex');
+      if (setup && setupId) (e.agentSetups ??= {})[setupId] = setup;
       r.host = {
+        ...(setupId ? { setupId } : {}),
         executionId,
         kind,
         target,
@@ -277,6 +299,11 @@ export class Evaluations {
   async submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
     return this.db.change(a.scope, id, (e) => {
       const r = findRun(e, run);
+      if (r.reasoningEffort && r.reasoningEffort !== 'inherit')
+        conflict(
+          !!r.host?.setupId,
+          'Start with the requested reasoning effort before submitting turns',
+        );
       if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
         throw new ForbiddenException('Reserved for another host');
       const t = turn(r, body);

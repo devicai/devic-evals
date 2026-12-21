@@ -32,6 +32,49 @@ const decision = { verdict: 'pass', observation: 'OK', replies: [] };
 const value = { value: { ok: true } };
 const fresh = () => experiment(plan, d, 'trial');
 
+test('compare efforts of one model against the same case and repetition', () => {
+  const request = {
+    ...plan,
+    models: ['original'],
+    repetitions: 2,
+    reasoningEfforts: ['high', 'low'],
+    criteria: [
+      { name: 'Cost', metric: 'savingsPct', op: '>=', value: 40 },
+      { name: 'Quality', metric: 'regressions', op: '==', value: 0, reasoningEffort: 'low' },
+    ],
+  };
+  const e = experiment(request, d, 'trial');
+  expect(e.runs.map((r) => r.reasoningEffort)).toEqual(['high', 'low', 'high', 'low']);
+  for (const [i, r] of e.runs.entries()) {
+    const t = turn(r, {
+      ...message,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 1,
+        cachedTokens: 5,
+        costUsd: i % 2 ? 1 : 2,
+        latencyMs: i + 1,
+      },
+    });
+    t.decision = { verdict: i === 3 ? 'fail' : 'pass', observation: 'checked', replies: [] };
+    r.turns = [t];
+  }
+  expect(balance(e)).toMatchObject({
+    approved: false,
+    metrics: [
+      { reasoningEffort: 'high', passRate: 100, runs: 2, costUsd: 4, cachedTokens: 10 },
+      { reasoningEffort: 'low', passRate: 50, runs: 2, costUsd: 2, latencyP95Ms: 4 },
+    ],
+    checks: [
+      { actual: 50, passed: true },
+      { actual: 1, passed: false },
+    ],
+  });
+  for (const bad of [[], null, ['low', 'low'], ['invalid'], ['high']])
+    expect(() => experiment({ ...request, reasoningEfforts: bad }, d, 'bad')).toThrow();
+  expect(() => experiment({ ...request, repetitions: 251 }, d, 'bad')).toThrow();
+});
+
 test('tenant-specific, stable launch IDs', () => {
   expect(launchId({ a: '1', b: '2' }, 'k')).toBe(launchId({ b: '2', a: '1' }, 'k'));
   expect(launchId({ a: '1' }, 'k')).not.toBe(launchId({ a: '2' }, 'k'));

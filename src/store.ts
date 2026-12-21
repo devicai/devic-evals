@@ -168,7 +168,13 @@ export class Store {
         createdAt: x.createdAt,
         ...(kind === 'datasets'
           ? { cases: x.cases.length, references: x.references.length }
-          : { mode: x.mode, status: x.status, models: x.models, datasetId: x.datasetId }),
+          : {
+              mode: x.mode,
+              status: x.status,
+              models: x.models,
+              ...(x.reasoningEfforts ? { reasoningEfforts: x.reasoningEfforts } : {}),
+              datasetId: x.datasetId,
+            }),
       });
     }
     return { data, pagination: { total, offset, limit, hasMore: offset + data.length < total } };

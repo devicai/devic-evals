@@ -62,7 +62,7 @@ function Metrics({ experiment }: { experiment: Experiment }) {
   if (models.length < 2 && !reported) return null;
 
   return (
-    <Card size="small" title="Metrics by model">
+    <Card size="small" title={experiment.reasoningEfforts?.length ? 'Metrics by model and reasoning effort' : 'Metrics by model'}>
       <Table
         size="small"
         rowKey="model"
@@ -76,13 +76,27 @@ function Metrics({ experiment }: { experiment: Experiment }) {
         }))}
         columns={[
           {
-            title: 'Model',
-            render: (_, row) => (
-              <Space>
-                <Text strong>{row.model}</Text>
-                {row.index === 0 && <BaselineTag />}
-              </Space>
-            ),
+            title: experiment.reasoningEfforts?.length ? 'Configuration' : 'Model',
+            render: (_, row) => {
+              const resolved = new Set(row.runs.flatMap(({ host }) => {
+                if (!host?.setupId) return [];
+                const setup = experiment.agentSetups?.[host.setupId];
+                return setup ? [host.model + ' · ' + (setup.reasoningEffort ?? 'Provider default')] : [];
+              }));
+              return (
+                <>
+                  <Space>
+                    <Text strong>{row.model}</Text>
+                    {row.index === 0 && <BaselineTag />}
+                  </Space>
+                  {resolved.size > 1 ? (
+                    <div><Text type="warning">Multiple execution settings</Text></div>
+                  ) : resolved.size === 1 && !resolved.has(row.model) ? (
+                    <div><Text type="secondary">Executed as {Array.from(resolved)[0]}</Text></div>
+                  ) : null}
+                </>
+              );
+            },
           },
           {
             title: 'Runs completed',

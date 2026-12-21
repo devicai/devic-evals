@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { control, parse, type Target, type Catalog, type Binding, type Control } from './catalog';
 import Ajv, { ValidateFunction } from 'ajv/dist/2020';
+import { effort, type AgentSetup } from './agent-setup';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -58,6 +59,7 @@ export interface Decision {
   patch?: Json;
 }
 export interface Run {
+  reasoningEffort?: string;
   toolSubset?: string[];
   catalogResolved?: boolean;
   toolCount?: number;
@@ -67,6 +69,7 @@ export interface Run {
   repetition: number;
   status: 'ready' | 'waiting' | 'grading' | 'completed' | 'cancelled';
   host?: {
+    setupId?: string;
     executionId: string;
     kind: string;
     target: string;
@@ -90,6 +93,7 @@ export interface Result {
   reason: string;
 }
 export interface Rule {
+  reasoningEffort?: string;
   name: string;
   metric: string;
   op: string;
@@ -100,6 +104,7 @@ export interface Rule {
   severity?: 'warn' | 'block';
 }
 export interface Plan {
+  reasoningEfforts?: string[];
   catalog?: Binding;
   name: string;
   datasetId: string;
@@ -112,6 +117,7 @@ export interface Plan {
   instructions?: string;
 }
 export interface Experiment extends Plan {
+  agentSetups?: Record<string, AgentSetup>;
   catalogSnapshot?: Catalog;
   catalogTarget?: Target;
   launchHash?: string;
@@ -247,7 +253,7 @@ const ops: Record<string, (x: number, y: number) => boolean> = {
 export function experiment(p: unknown, d: Dataset, id: string): Experiment {
   fields(
     p,
-    'name datasetId models repetitions mode runSchema experimentSchema criteria instructions',
+    'name datasetId models reasoningEfforts repetitions mode runSchema experimentSchema criteria instructions',
   );
 
   assert(
@@ -259,18 +265,26 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
       (p.instructions === undefined || typeof p.instructions === 'string'),
     'Invalid experiment',
   );
+  const efforts = p.reasoningEfforts ?? ['inherit'];
+  assert(
+    p.reasoningEfforts !== null &&
+      unique(efforts) &&
+      efforts.length > 0 &&
+      efforts.every((value) => effort.safeParse(value).success),
+    'Invalid reasoning efforts',
+  );
   assert(
     finite(p.repetitions) &&
       Number.isInteger(p.repetitions) &&
       p.repetitions > 0 &&
-      p.repetitions * p.models.length * d.cases.length <= 500,
+      p.repetitions * p.models.length * efforts.length * d.cases.length <= 500,
     'Expected 1 to 500 runs',
   );
   schema(p.runSchema);
   schema(p.experimentSchema);
   assert(Array.isArray(p.criteria), 'Missing criteria');
   for (const rule of p.criteria) {
-    fields(rule, 'name metric op value severity model caseId path');
+    fields(rule, 'name metric op value severity model reasoningEffort caseId path');
     assert(
       string(rule.name) &&
         string(rule.op) &&
@@ -291,6 +305,8 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
     assert(
       (rule.severity === undefined || rule.severity === 'warn' || rule.severity === 'block') &&
         (rule.model === undefined || (string(rule.model) && p.models.includes(rule.model))) &&
+        (rule.reasoningEffort === undefined ||
+          (string(rule.reasoningEffort) && efforts.includes(rule.reasoningEffort))) &&
         (rule.caseId === undefined || d.cases.some((c) => c.id === rule.caseId)),
       'Invalid criterion scope',
     );
@@ -301,22 +317,28 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
       'Only resultRate uses a JSON pointer',
     );
     if (['regressions', 'savingsPct'].includes(rule.metric))
-      assert(p.models.length > 1 && rule.model !== p.models[0], 'Comparison requires a candidate');
+      assert(
+        (rule.model ?? p.models.at(-1)) !== p.models[0] ||
+          (rule.reasoningEffort ?? efforts.at(-1)) !== efforts[0],
+        'Comparison requires a candidate',
+      );
   }
   const runs: Run[] = [];
   for (const item of d.cases)
     for (let i = 1; i <= p.repetitions; i++)
       for (const model of p.models)
-        runs.push({
-          id: randomUUID(),
-          model,
-          caseId: item.id,
-          repetition: i,
-          status: 'ready',
-          turns: [],
-          state: {},
-          readSteps: [],
-        });
+        for (const reasoningEffort of efforts)
+          runs.push({
+            ...(p.reasoningEfforts ? { reasoningEffort } : {}),
+            id: randomUUID(),
+            model,
+            caseId: item.id,
+            repetition: i,
+            status: 'ready',
+            turns: [],
+            state: {},
+            readSteps: [],
+          });
   return {
     ...(p as unknown as Plan),
     id,
@@ -438,7 +460,18 @@ function pointer(obj: unknown, path: string): unknown {
   return v;
 }
 export function balance(e: Experiment) {
-  const baseline = e.models[0];
+  const efforts = e.reasoningEfforts ?? ['inherit'];
+  const config = (model: string, level: string) => ({
+    model,
+    ...(e.reasoningEfforts ? { reasoningEffort: level } : {}),
+  });
+  const pick = (model: string, level: string, caseId?: string) =>
+    e.runs.filter(
+      (r) =>
+        r.model === model &&
+        (r.reasoningEffort ?? 'inherit') === level &&
+        (!caseId || caseId === r.caseId),
+    );
   const ok = (r: Run) => r.turns.every((t) => t.decision?.verdict === 'pass');
   function totals(rows: Run[]) {
     const turns = rows.flatMap((r) => r.turns);
@@ -456,16 +489,17 @@ export function balance(e: Experiment) {
       latencyP95Ms: measured ? latencies[Math.ceil(0.95 * latencies.length) - 1] : null,
     };
   }
-  const metrics = e.models.map((model) => ({
-    model,
-    ...totals(e.runs.filter((r) => r.model === model)),
-  }));
+  const metrics = e.models.flatMap((model) =>
+    efforts.map((level) => ({
+      ...config(model, level),
+      ...totals(pick(model, level)),
+    })),
+  );
   const checks = e.criteria.map((rule) => {
     const model = rule.model ?? e.models[e.models.length - 1];
-    const pick = (name: string) =>
-      e.runs.filter((r) => r.model === name && (!rule.caseId || rule.caseId === r.caseId));
-    const rows = pick(model),
-      base = pick(baseline),
+    const level = rule.reasoningEffort ?? efforts[efforts.length - 1];
+    const rows = pick(model, level, rule.caseId),
+      base = pick(e.models[0], efforts[0], rule.caseId),
       a = totals(base),
       b = totals(rows);
     let actual: number | null;
@@ -481,7 +515,12 @@ export function balance(e: Experiment) {
         ? (100 * values.filter(Boolean).length) / rows.length
         : null;
     } else actual = b[rule.metric as keyof typeof b];
-    return { ...rule, model, actual, passed: actual !== null && ops[rule.op](actual, rule.value) };
+    return {
+      ...rule,
+      ...config(model, level),
+      actual,
+      passed: actual !== null && ops[rule.op](actual, rule.value),
+    };
   });
   return {
     metrics,

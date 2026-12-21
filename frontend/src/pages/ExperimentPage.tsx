@@ -1,3 +1,5 @@
+import { AgentSetup } from '../components/evaluation/AgentSetup';
+import { comparisonView } from '../lib/configurations';
 import { ExperimentCatalog } from './ExperimentCatalog';
 import { useState } from 'react';
 import { Alert, App, Button, Card, Space, Tabs, Typography } from 'antd';
@@ -74,16 +76,22 @@ function ExperimentPage() {
     });
 
   const [params, setParams] = useSearchParams();
+  const comparison = comparisonView(experiment);
   const tabs = [
     {
       key: 'summary',
       label: 'Summary',
-      children: <Summary experiment={experiment} />,
+      children: <Summary experiment={comparison} />,
     },
     {
       key: 'runs',
       label: `Runs (${experiment.runs.length})`,
-      children: <RunsTable experiment={experiment} />,
+      children: <RunsTable experiment={comparison} />,
+    },
+    {
+      key: 'agent',
+      label: 'Agent setup',
+      children: <AgentSetup experiment={experiment} />,
     },
     ...(canRead && experiment.catalog
       ? [
@@ -98,7 +106,7 @@ function ExperimentPage() {
       : []),
     {
       key: 'setup',
-      label: 'Setup',
+      label: 'Supervisor setup',
       children: <Setup experiment={experiment} />,
     },
   ];

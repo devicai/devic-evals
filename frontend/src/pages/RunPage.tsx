@@ -1,3 +1,5 @@
+import { AgentSetup } from '../components/evaluation/AgentSetup';
+import { configurationLabel } from '../lib/configurations';
 import { useSession } from '../context/SessionContext';
 import { ExperimentCatalog } from './ExperimentCatalog';
 import { Alert, Card, Result, Space, Tabs } from 'antd';
@@ -47,7 +49,7 @@ function RunPage() {
     setParams({ turn: String(seq), ...(call ? { call } : {}) }, { replace: true });
   const showTab = (key: string) =>
     setParams(key === 'timeline' ? {} : { tab: key }, { replace: true });
-  const tabs = ['timeline', 'result', 'state', 'case'];
+  const tabs = ['timeline', 'agent', 'result', 'state', 'case'];
   if (canRead && experiment.catalog) tabs.push('catalog');
   const tab = params.get('tab');
   const item = dataset.data?.cases.find(({ id }) => id === run.caseId);
@@ -57,6 +59,7 @@ function RunPage() {
     <>
       <PageHeader
         resource={resource}
+        extra={tab === 'agent' ? <Link className="link" to="?tab=timeline">Timeline →</Link> : <Link className="link" to="?tab=agent">Agent setup →</Link>}
         trail={[
           { label: 'Experiments', to: '/experiments' },
           { label: experiment.name, to: `${experimentPath}?tab=runs` },
@@ -64,7 +67,7 @@ function RunPage() {
         title={run.caseId}
         tag={<StatusTag status={run.status} />}
         details={[
-          `${run.model}, ${runDetails(run)}.`,
+          `${configurationLabel(run)}, ${runDetails(run)}.`,
           usage.measured > 0 &&
             `${formatNumber(usage.inputTokens + usage.outputTokens)} tokens, ${formatCost(usage.costUsd)}, ${formatDuration(usage.latencyMs)}.`,
           usage.measured < usage.turns &&
@@ -82,14 +85,16 @@ function RunPage() {
           description={dataset.error.message}
         />
       )}
-      <RunOverview
-        run={run}
-        billing={experiment.billing?.runs[run.id]}
-        resultVersion={result?.version}
-        selected={turn}
-        onOpen={open}
-        onResult={() => showTab('result')}
-      />
+      {tab !== 'agent' && (
+        <RunOverview
+          run={run}
+          billing={experiment.billing?.runs[run.id]}
+          resultVersion={result?.version}
+          selected={turn}
+          onOpen={open}
+          onResult={() => showTab('result')}
+        />
+      )}
       <Tabs
         key={run.id}
         activeKey={tabs.includes(tab) ? tab : 'timeline'}
@@ -109,6 +114,11 @@ function RunPage() {
                 }
               />
             ),
+          },
+          {
+            key: 'agent',
+            label: 'Agent setup',
+            children: <AgentSetup experiment={experiment} run={run} />,
           },
           ...(canRead && experiment.catalog
             ? [
