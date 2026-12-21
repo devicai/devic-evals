@@ -13,7 +13,7 @@ import {
   type ContextVariant,
 } from './context-variants';
 import type { Goals } from './projects';
-import { effort, type AgentSetup } from './agent-setup';
+import { effort, type AgentSetup, type InitialContext } from './agent-setup';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -91,6 +91,8 @@ export interface Run {
   status: 'ready' | 'waiting' | 'grading' | 'completed' | 'cancelled';
   host?: {
     setupId?: string;
+    initialContext?: InitialContext;
+    contextRecoveredAt?: string;
     executionId: string;
     kind: string;
     target: string;

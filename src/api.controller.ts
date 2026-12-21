@@ -1,3 +1,4 @@
+import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import { Input, LeaseHeader } from './openapi';
 import { ApiHeader, ApiBody } from '@nestjs/swagger';
 import {
@@ -17,6 +18,39 @@ import { Access, Actor, Caller } from './access';
 import { Evaluations, permissions } from './evaluations';
 import { CONFIG } from './config/config.loader';
 import { ModuleConfig } from './config/config.types';
+const origin = { type: 'string', enum: ['synthetic', 'recorded', 'unknown'] };
+const initialContext: SchemaObject = {
+  type: 'array',
+  description:
+    'Ordered history supplied after case input and before turn 1. Empty means none. Omitted means unknown.',
+  items: {
+    oneOf: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['source', 'role', 'text'],
+        properties: {
+          source: origin,
+          role: { type: 'string', enum: ['user', 'assistant', 'developer', 'system'] },
+          text: { type: 'string' },
+        },
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['source', 'role', 'tool', 'args', 'output'],
+        properties: {
+          source: origin,
+          role: { type: 'string', enum: ['tool'] },
+          tool: { type: 'string' },
+          args: {},
+          output: {},
+        },
+      },
+    ],
+  },
+};
+
 @ApiSecurity('apiKey')
 @ApiTags('Evaluations')
 @Controller()
@@ -202,6 +236,7 @@ export class ApiController {
         provider: { type: 'string' },
         model: { type: 'string' },
         finalTool: { type: 'string' },
+        initialContext,
         setup: {
           type: 'object',
           required: ['systemPrompt', 'fixedTools', 'reasoningEffort'],
@@ -239,6 +274,21 @@ export class ApiController {
     @Headers('x-evals-host') key: string,
   ) {
     return this.evaluations.start(a, id, run, body, key);
+  }
+  @Access(...permissions.submit)
+  @Post('experiments/:id/runs/:run/initial-context')
+  @ApiHeader({ name: 'x-evals-host', required: true })
+  @ApiBody({
+    schema: { type: 'object', required: ['initialContext'], properties: { initialContext } },
+  })
+  recoverInitialContext(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Param('run') run: string,
+    @Body() body: unknown,
+    @Headers('x-evals-host') key: string,
+  ) {
+    return this.evaluations.recoverInitialContext(a, id, run, body, key);
   }
   @Access(...permissions.submit)
   @ApiHeader({ name: 'x-evals-host', required: false })

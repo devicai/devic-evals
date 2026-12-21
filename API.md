@@ -210,6 +210,39 @@ remains responsible for [context management](#host-reporting).
 - POST /runs/:runId/turns appends one turn with a stable id, integer seq starting at 1, text, calls, final and optional usage. Include every assistant message. A terminal turn has no calls.
 - GET /runs/:runId/turns/:turnId/output returns `{ready:false}` or `{ready:true,replies:[{id,output}]}`. Wait until ready, never fall back to real tools. Only deliver replies to the executor.
 
+### History before turn 1
+
+At `POST /runs/:runId/start`, the host can report `initialContext` alongside
+`setup`. This is the ordered history actually supplied **after** the case
+input and before the first inference. Report `[]` for a fresh run. Omitting
+the field leaves the history unknown. Keep the system prompt in `setup`.
+
+```json
+{
+  "initialContext": [
+    {"role":"assistant","source":"recorded","text":"Checking availability."},
+    {"role":"tool","source":"synthetic","tool":"lookup","args":{"sku":"A"},"output":{"stock":4}}
+  ]
+}
+```
+
+A tool entry represents one prior call and its reply. Message entries accept
+`user`, `assistant`, `developer` or `system` with `text`. Use `recorded`,
+`synthetic` or `unknown` for each source. Supply only authorized data with
+no credentials. The host owns delivery to the model. Evals exposes the report
+at `run.host.initialContext` to readers and supervisors. This history adds no
+turns, verdicts or evidence grants. The provider may charge for its tokens
+as part of the actual inference. A reference available to a supervisor does
+not establish that the model saw it.
+
+For a completed legacy experiment where the field is absent, the original
+host can recover history from a verified request log. POST the same
+`{"initialContext":[...]}` shape to `/runs/:runId/initial-context` using
+the original `x-evals-host` and host access. The server records
+`contextRecoveredAt` separately. An identical recovery retry is idempotent.
+A different submission or an existing start-time declaration returns 409.
+Scores, recorded turns, and existing results stay unchanged.
+
 ## Supervisor API
 
 - POST /leases with `{owner:string}` reserves the experiment for one supervisor. Returns `{leaseId,expiresAt}`. Renew with POST /leases/renew and release with POST /leases/release. Use header `x-evals-lease` on all supervisor operations except claiming. Do not send this capability to the executor.

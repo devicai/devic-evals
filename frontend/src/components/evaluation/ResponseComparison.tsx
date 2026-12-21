@@ -1,3 +1,4 @@
+import { startInfo } from '../../lib/initialContext';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Checkbox, Modal, Segmented, Select, Space, Tag, Typography, theme } from 'antd';
@@ -206,6 +207,15 @@ function PairContent({
                 </div>
                 <RunLink id={experiment.id} item={item} />
               </div>
+              <Link
+                className="link"
+                to={
+                  runPath(experiment.id, item.run.id) +
+                  (item.run.host?.initialContext?.length ? '?history=1' : '?turn=1')
+                }
+              >
+                {startInfo(item.run).label} ↗
+              </Link>
               {results ? (
                 <Text type="secondary">
                   {result

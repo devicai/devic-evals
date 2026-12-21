@@ -1239,3 +1239,66 @@ test('supervisor drafts an input and the host receives the frozen value for each
   }
   await api('/datasets/' + d.id, undefined, { 'x-client-uid': 'b' }, 404);
 });
+
+test('host history is separate from turns, evidence and scores, including legacy recovery', async () => {
+  const initialContext = [
+    { role: 'assistant', source: 'recorded', text: 'Checking' },
+    { role: 'tool', source: 'synthetic', tool: 'read', args: { id: 4 }, output: null },
+  ];
+  for (const input of [initialContext, [], undefined]) {
+    const { path, run } = await launch();
+    const binding = {
+      executionId: randomUUID(),
+      kind: 'assistant',
+      target: 'local',
+      provider: 'demo',
+      model: 'baseline',
+    };
+    const headers = { 'x-evals-host': randomUUID() };
+    const recovery = run + '/initial-context';
+    await api(
+      run + '/start',
+      {
+        ...binding,
+        initialContext: [{ role: 'tool', source: 'synthetic', tool: 'read', args: {} }],
+      },
+      headers,
+      400,
+    );
+    await api(run + '/start', { ...binding, initialContext: input }, headers);
+    await api(recovery, { initialContext }, headers, 409);
+    const { leaseId } = await api(path + '/leases', { owner: 'qa' });
+    const lease = { 'x-evals-lease': leaseId };
+    const ctx = await api(run + '/context', undefined, lease);
+    expect(ctx.run.host.initialContext).toEqual(input);
+    expect(ctx.run.turns).toEqual([]);
+    expect(ctx.run.readSteps).toEqual([]);
+    await api(run + '/turns', text, headers);
+    for (const kind of ['turn', 'run_result', 'experiment_result']) {
+      const current = await api(path + '/events/next', undefined, lease);
+      expect(current.kind).toBe(kind);
+      await api(
+        path + '/events/' + current.id + '/responses',
+        kind === 'turn' ? decision : result,
+        lease,
+        200,
+      );
+    }
+    const before = await api(path);
+    await api(recovery, { initialContext }, { 'x-evals-host': randomUUID() }, 403);
+    await api(recovery, { initialContext }, { ...headers, 'x-client-uid': 'b' }, 404);
+    if (input !== undefined) {
+      await api(recovery, { initialContext }, headers, 409);
+    } else {
+      const receipt = await api(recovery, { initialContext }, headers);
+      expect(receipt.contextRecoveredAt).toBeTruthy();
+      expect(await api(recovery, { initialContext }, headers)).toEqual(receipt);
+      await api(recovery, { initialContext: [] }, headers, 409);
+      const after = await api(path);
+      expect(after.runs[0].host).toMatchObject({ ...receipt, initialContext });
+      expect(after.runs[0].turns).toEqual(before.runs[0].turns);
+      expect(after.balance).toEqual(before.balance);
+      expect(after.results).toEqual(before.results);
+    }
+  }
+});

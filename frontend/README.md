@@ -88,6 +88,13 @@ verdict of each run. **Fields of the run results** counts yes or no answers, sho
 repeated texts and numbers in whatever schema the experiment has. It does not say
 which values are better.
 
+The timeline separates injected host history from evaluated turns. A gold
+section shows prior messages, calls and results, with a marker for recovered
+history. An explicit empty history indicates a fresh start. Missing history
+is unknown. **Result** and **Case and evidence** link each reference tool to
+its injected steps and model calls. Use `?history=1` to inspect the first
+injected step.
+
 A run starts with a map of its turns: verdicts, calls by tool and, when they were
 reported, latency, cost and tokens. Select a turn or a call to open it in the
 Timeline. A dashed call was resolved by the host. `?turn=3` and `&call=…` link to it.

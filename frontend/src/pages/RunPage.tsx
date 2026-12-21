@@ -1,3 +1,4 @@
+import { ContextSummary, ToolOrigin } from '../components/evaluation/InitialContext';
 import {ArchiveAction} from '../components/evaluation/Organization';
 import { AgentSetup } from '../components/evaluation/AgentSetup';
 import { configurationLabel } from '../lib/configurations';
@@ -55,6 +56,12 @@ function RunPage() {
   const tab = params.get('tab');
   const item = dataset.data?.cases.find(({ id }) => id === run.caseId);
   const references = dataset.data?.references.filter(({ id }) => item?.referenceIds.includes(id));
+  const tools = [...new Set(references?.flatMap(ref => ref.steps.map(step => step.tool)))];
+  const origins = tools.length > 0 && (
+    <Space direction="vertical">
+      {tools.map(tool => <ToolOrigin key={tool} run={run} tool={tool}/>)}
+    </Space>
+  );
 
   return (
     <>
@@ -107,6 +114,7 @@ function RunPage() {
             children: (
               <Timeline
                 run={run}
+                historyStep={Number(params.get('history'))||undefined}
                 item={item}
                 onBack={() => focusTurnMap(turn)}
                 dataset={dataset.data}
@@ -148,11 +156,20 @@ function RunPage() {
             key: 'result',
             label: 'Result',
             children: (
-              <ResultVersions
-                results={experiment.results}
-                scope={run.id}
-                empty="The supervisor writes this result after the final answer"
-              />
+              <>
+                <ContextSummary run={run} />
+                {tools.length > 0 && (
+                  <details open={tools.length <= 3} style={{ marginBottom: 16 }}>
+                    <summary style={{ cursor: 'pointer', marginBottom: 6 }}>Tools in the references · {tools.length}</summary>
+                    {origins}
+                  </details>
+                )}
+                <ResultVersions
+                  results={experiment.results}
+                  scope={run.id}
+                  empty="The supervisor writes this result after the final answer"
+                />
+              </>
             ),
           },
           {
@@ -165,6 +182,13 @@ function RunPage() {
             label: 'Case and evidence',
             children: (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <ContextSummary run={run} />
+                {references?.length > 0 && <Card size="small" title="Tools in the references">
+                  <Space direction="vertical">
+                    <span>References are available to the supervisor. The timeline shows which calls the model made.</span>
+                    {origins}
+                  </Space>
+                </Card>}
                 <Card title="Plan for the supervisor">
                   <JsonView value={item?.plan} label="Plan" />
                 </Card>
