@@ -1,15 +1,29 @@
+export interface CatalogProviderConfig {
+  endpoint: string;
+  apiKey: string;
+  auth?: 'api-key' | 'bearer';
+}
+
 export interface ModuleConfig {
+  catalogProviders?: Record<string, CatalogProviderConfig>;
   server: ServerConfig;
+  mcp?: { enabled: boolean };
+  leaseSeconds?: number;
+  supervisor?: {
+    enabled: boolean;
+    endpoint: string;
+    model: string;
+    apiKey: string;
+    usdPerMillion?: { input: number; cached: number; output: number };
+  };
   database: DatabaseConfig;
-  storage?: StorageConfig;
   extensions: ExtensionsConfig;
   auth: AuthConfig;
-  webhooks?: WebhooksConfig;
-  logging: LoggingConfig;
 }
 
 export interface ServerConfig {
   port: number;
+  host?: string;
   basePath: string;
   cors?: {
     enabled: boolean;
@@ -18,25 +32,8 @@ export interface ServerConfig {
 }
 
 export interface DatabaseConfig {
-  provider: 'mongodb' | 'postgres';
-  uri?: string;
-  host?: string;
-  port?: number;
-  database?: string;
-  username?: string;
-  password?: string;
-}
-
-export interface StorageConfig {
-  provider: 'local' | 's3' | 'gcs';
-  localPath?: string;
-  maxFileSize?: string;
-  s3?: {
-    bucket: string;
-    region: string;
-    accessKeyId: string;
-    secretAccessKey: string;
-  };
+  provider: 'mongodb';
+  uri: string;
 }
 
 export interface ExtensionsConfig {
@@ -55,21 +52,13 @@ export interface ExtensionProperty {
 
 export interface AuthConfig {
   enabled: boolean;
-  strategy: 'api-key' | 'jwt' | 'none';
+  strategy: 'api-key' | 'none';
   apiKeys?: Array<{
     name: string;
     key: string;
+    roles: string[];
+    mcpProfileId?: string;
+    trustedScopeHeaders?: boolean;
+    scope?: Record<string, string>;
   }>;
-}
-
-export interface WebhooksConfig {
-  events: Record<string, string>;
-  headers?: Record<string, string>;
-  retries?: number;
-  timeoutMs?: number;
-}
-
-export interface LoggingConfig {
-  level: 'debug' | 'info' | 'warn' | 'error';
-  format: 'json' | 'pretty';
 }
