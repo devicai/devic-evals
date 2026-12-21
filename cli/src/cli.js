@@ -1,9 +1,11 @@
+import { adapt } from './adapt.js';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { CliError, readConfig, request, usageError } from './client.js';
 
 export const HELP = `devic-evals: supervise a Devic Evals experiment from any coding agent
 
 Usage
+  devic-evals adapt --help                       Local dataset, turn, replies and transcript adapters
   devic-evals draft <idempotencyKey>             < draft.json
   devic-evals catalog summary <experimentId> [--run <id>]
   devic-evals catalog search <experimentId> --query <text> [--page 1] [--limit 5] [--run <id>]
@@ -493,6 +495,7 @@ async function catalogCommand(rest, env) {
 async function run({ argv, env, stdin }) {
   const [name, ...rest] = argv;
   if (!name || ['help', '--help', '-h'].includes(name)) return HELP;
+  if (name === 'adapt') return adapt(rest, stdin);
   if (name === 'catalog') return catalogCommand(rest, env);
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   // Arguments are never echoed: one of them could be a misplaced secret.

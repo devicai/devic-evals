@@ -1,0 +1,26 @@
+{
+  "answer": "Shelf 1.",
+  "actions": [],
+  "memory": {
+    "before": 6100,
+    "after": 2010,
+    "removed": 0,
+    "status": "applied",
+    "writer": "fixture",
+    "summary": "A is on shelf 1.",
+    "usage": {
+      "inputTokens": 4300,
+      "outputTokens": 40,
+      "cachedTokens": 100,
+      "costUsd": 0.001,
+      "latencyMs": 200
+    }
+  },
+  "usage": {
+    "inputTokens": 2150,
+    "outputTokens": 10,
+    "cachedTokens": 800,
+    "costUsd": 0.002,
+    "latencyMs": 420
+  }
+}

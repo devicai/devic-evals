@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // The original host retains the model loop, permissions, memory and pricing.
@@ -16,6 +17,9 @@ export function createHost({
     encodeURIComponent(experimentId) +
     '/runs/' +
     encodeURIComponent(runId);
+  // Bind one adapter per run. A failed reservation must never fall back to an unbound turn.
+  const hostKey = randomUUID();
+  let reservation;
   async function send(path, body, signal) {
     const res = await fetch(root + path, {
       method: body ? 'POST' : 'GET',
@@ -23,6 +27,7 @@ export function createHost({
       redirect: 'error',
       headers: {
         ...headers,
+        ...(reservation ? { 'x-evals-host': hostKey } : {}),
         'content-type': 'application/json',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
@@ -33,7 +38,16 @@ export function createHost({
   }
   return {
     input: () => send('/input', undefined, AbortSignal.timeout(timeoutMs)),
+    async start(binding) {
+      if (reservation) throw Error('Run reservation already attempted');
+      reservation = 'starting';
+      const result = await send('/start', binding, AbortSignal.timeout(timeoutMs));
+      if (result?.started !== true) throw Error('Invalid run reservation');
+      reservation = 'started';
+      return result;
+    },
     async exchange(turn) {
+      if (reservation && reservation !== 'started') throw Error('Run reservation failed');
       const signal = AbortSignal.timeout(timeoutMs);
       await send('/turns', turn, signal);
       for (;;) {
