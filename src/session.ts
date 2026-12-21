@@ -43,6 +43,8 @@ export function context(e: Experiment, d: Dataset, r: Run) {
     contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId),
     ...(r.host?.setupId ? { agentSetup: e.agentSetups?.[r.host.setupId] } : {}),
     input: c.input,
+    ...(c.inputSource && { inputSource: c.inputSource }),
+    ...(c.inputPreview && { inputPreview: c.inputPreview }),
     plan: c.plan,
     referenceIds: c.referenceIds,
     catalog: e.catalog,

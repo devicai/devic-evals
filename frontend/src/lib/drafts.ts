@@ -2,6 +2,7 @@ import type { Criterion, DatasetInput, Json } from '../api';
 
 /** The service rejects bigger requests. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_DATASET_BYTES = 12 * 1024 * 1024;
 export const MAX_RUNS = 500;
 const MAX_NAME = 256;
 
@@ -16,6 +17,8 @@ export interface DatasetDraft {
   cases: {
     id: string;
     input: ValueDraft;
+    inputSource?: DatasetInput['cases'][number]['inputSource'];
+    inputPreview?: string;
     plan: ValueDraft;
     referenceIds: string[];
   }[];
@@ -64,6 +67,8 @@ export const toDataset = (draft: DatasetDraft): DatasetInput => ({
   cases: draft.cases.map((item) => ({
     id: item.id,
     input: readValue(item.input),
+    ...(item.inputSource && { inputSource: item.inputSource }),
+    ...(item.inputPreview?.trim() && { inputPreview: item.inputPreview }),
     plan: readValue(item.plan),
     referenceIds: item.referenceIds ?? [],
   })),
@@ -87,6 +92,8 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
   cases: dataset.cases.map((item) => ({
     id: item.id,
     input: writeValue(item.input),
+    ...(item.inputSource && { inputSource: item.inputSource }),
+    ...(item.inputPreview?.trim() && { inputPreview: item.inputPreview }),
     plan: writeValue(item.plan),
     referenceIds: item.referenceIds,
   })),
@@ -198,7 +205,39 @@ export function datasetProblems(value: unknown): string[] {
       value.cases.forEach((item: unknown, index) => {
         const where = `Case ${index + 1}`;
         if (!isObject(item)) return problems.push(`${where} must be an object.`);
-        check(item, where, ['id', 'input', 'plan', 'referenceIds']);
+        check(
+          item,
+          where,
+          ['id', 'input', 'plan', 'referenceIds'],
+          ['inputSource', 'inputPreview'],
+        );
+        if (
+          'inputPreview' in item &&
+          (typeof item.inputPreview !== 'string' ||
+            !item.inputPreview.trim() ||
+            item.inputPreview.length > 32000)
+        )
+          problems.push(where + ' needs a preview of 1 to 32000 characters.');
+        if ('inputSource' in item) {
+          const s = item.inputSource;
+          if (!isObject(s) || (s.kind !== 'reference' && s.kind !== 'synthetic'))
+            problems.push(where + ' has an invalid input source.');
+          else if (s.kind === 'reference') {
+            check(s, where + ' input source', ['kind', 'referenceId'], ['sha256']);
+            if (
+              !isName(s.referenceId) ||
+              !Array.isArray(item.referenceIds) ||
+              !item.referenceIds.includes(s.referenceId)
+            )
+              problems.push(where + ' must include the source reference in References.');
+            if ('sha256' in s && (typeof s.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.sha256)))
+              problems.push(where + ' has an invalid SHA-256.');
+          } else {
+            check(s, where + ' input source', ['kind'], ['generator']);
+            if (s.generator !== undefined && !isName(s.generator))
+              problems.push(where + ' needs a supervisor name.');
+          }
+        }
         if ('id' in item && !isName(item.id)) {
           problems.push(`${where} needs an ID of 1 to ${MAX_NAME} characters.`);
         }
@@ -219,8 +258,8 @@ export function datasetProblems(value: unknown): string[] {
       if (copy !== undefined) problems.push(`Case ID "${copy}" is repeated.`);
     }
   }
-  if (bodySize(value) > MAX_BODY_BYTES) {
-    problems.push('The dataset is larger than 2 MiB. Split it.');
+  if (bodySize(value) > MAX_DATASET_BYTES) {
+    problems.push('The dataset is larger than 12 MiB. Split it.');
   }
   return problems;
 }

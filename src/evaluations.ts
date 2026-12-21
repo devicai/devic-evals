@@ -1,3 +1,4 @@
+import { generateInput } from './generate-input';
 import {
   bindTarget,
   draft,
@@ -63,6 +64,7 @@ export const permissions = {
   draft: ['author'],
   queryCatalog: ['author', 'reader', 'supervisor'],
   hostCatalog: ['host'],
+  generateInput: ['author', 'supervisor'],
   createDataset: ['author'],
   datasets: ['author', 'reader'],
   dataset: ['author', 'reader'],
@@ -217,6 +219,9 @@ export class Evaluations {
     }
     assert(experimentId === undefined, 'experimentId is only used for runs');
     return this.db.edit(kind, a.scope, id, change);
+  }
+  generateInput(body: unknown) {
+    return generateInput(this.cfg.supervisor, body);
   }
   async createDataset(a: Actor, body: unknown) {
     const d = dataset(body);

@@ -12,6 +12,7 @@ Usage
   devic-evals catalog describe <experimentId> <name> [more names...] [--run <id>]
   devic-evals catalog state <experimentId> --run <id> --turn <n> [--reference <id>]
   devic-evals catalog replay <experimentId> --run <id> --turn <n> [--reference <id>]
+  devic-evals generate-input                   < instructions.json
   devic-evals freeze                            < dataset.json
   devic-evals list <projects|datasets|experiments> [--project <id>] [--include-archived] [--offset N] [--limit N]
   devic-evals list runs --experiment <id> [--include-archived] [--offset N] [--limit N]
@@ -49,7 +50,12 @@ Input and output
              same key and draftId. Alternatively supply catalog at launch.
   catalog    Each experiment owns one catalog. Pass --run to inspect its subset.
              A supervisor-only key needs --run and EVALS_LEASE_ID.
-  freeze     Each reference can include systemPrompt and availableTools
+  generate-input  Ask the internal supervisor for {input,inputSource,usage,costUsd}
+             using {instructions,examples?}. One paid inference. Review before freezing.
+  freeze     Keep case.input complete. For a verbatim copy set inputSource to
+             {"kind":"reference","referenceId":"r1"} with r1 in referenceIds.
+             For a new or edited prompt use {"kind":"synthetic","generator":"Claude Code"}.
+             A display-only inputPreview is optional. Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
   archive    Kinds: projects, datasets, experiments or runs (include --experiment).
   set-goals  Replace project defaults for future experiments. Optional limits:
@@ -269,6 +275,11 @@ const COMMANDS = {
       idempotencyKey,
       body,
     }),
+  },
+  'generate-input': {
+    args: [],
+    check: (body) => onlyKeys(body, ['instructions', 'examples'], 'An input request'),
+    build: (_args, _options, body) => ({ method: 'POST', path: ['inputs','generate'], minimumTimeout: 65, lease: false, body }),
   },
   freeze: {
     args: [],

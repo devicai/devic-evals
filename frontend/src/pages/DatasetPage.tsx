@@ -1,3 +1,4 @@
+import { InitialInput } from '../components/evaluation/InitialInput';
 import {ArchiveAction, ProjectLabel} from '../components/evaluation/Organization';
 import { Alert, Button, Empty, Space, Table, Tabs, Tag } from 'antd';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -17,6 +18,7 @@ function DatasetPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const evidence = params.get('evidence');
+  const selected = !evidence && params.get('reference');
   const resource = useResource(`dataset:${datasetId}`, (signal) =>
     getDataset(datasetId, signal),
   );
@@ -84,8 +86,8 @@ function DatasetPage() {
                           title: 'Input',
                           onCell: () => ({ style: { verticalAlign: 'top' } }),
                           render: (_, item) => (
-                            <JsonView
-                              value={item.input}
+                            <InitialInput
+                              item={item} datasetId={dataset.id}
                               label={`Input of ${item.id}`}
                               maxHeight={200}
                             />
@@ -126,7 +128,9 @@ function DatasetPage() {
                     />
                   ) : dataset.references.length ? (
                     <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                      {dataset.references.map((reference) => (
+                      {selected && <Button onClick={()=>setParams({tab:'references'})}>Show all references</Button>}
+                      {selected && !dataset.references.some(({id})=>id===selected) && <Alert type="warning" message="Reference not found" />}
+                      {dataset.references.filter(({id})=>!selected || selected===id).map((reference) => (
                         <ReferenceSteps
                           key={reference.id}
                           reference={reference}

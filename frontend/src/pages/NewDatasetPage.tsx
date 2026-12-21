@@ -13,7 +13,7 @@ import { useResource } from '../hooks/useResource';
 import {
   datasetProblems,
   fromDataset,
-  MAX_BODY_BYTES,
+  MAX_DATASET_BYTES,
   toDataset,
   type DatasetDraft,
 } from '../lib/drafts';
@@ -27,6 +27,7 @@ const EXAMPLE: DatasetInput = {
       id: 'late-order',
       input: 'Where is my order A-100?',
       plan: { goal: 'Give the new delivery date' },
+      inputSource: { kind: 'synthetic', generator: 'Example supervisor' },
       referenceIds: ['orders'],
     },
   ],
@@ -125,8 +126,8 @@ function DatasetEditor({ source }: { source?: Dataset }) {
 
   const openFile = async (file: File) => {
     clear();
-    if (file.size > MAX_BODY_BYTES) {
-      return setProblems(['The file is larger than 2 MiB. Split the dataset.']);
+    if (file.size > MAX_DATASET_BYTES) {
+      return setProblems(['The file is larger than 12 MiB. Split the dataset.']);
     }
     const content = await file.text();
     setText(content);

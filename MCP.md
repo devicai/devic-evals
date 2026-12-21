@@ -12,6 +12,8 @@ each turn's `contextReport`. Only the execution host transforms the history.
 
 ## Reference context
 
+During planning use `generate_input` with `instructions` and optional sanitized `examples` for one model-generated user message. Review the draft before copying `input` and `inputSource` to a case. External supervisors can supply their own synthetic messages. See [input sources](API.md#initial-user-messages).
+
 With `create_dataset`, include each reference's historical `systemPrompt` and
 `availableTools` when captured. `get_run_context` returns the case's
 `referenceContexts` to the supervisor. Read steps with `search_evidence`
@@ -77,6 +79,7 @@ This key works only on MCP, applies the profile even on the base URL and rejects
 
 | Role | Tools |
 |---|---|
+| Author or supervisor | `generate_input` (uses the configured model) |
 | Author | `create_project`, `set_project_goals`, `set_project`, `set_archived`, `draft_experiment`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
 | Author or reader | `list_datasets`, `get_dataset` |
 | Any role | `list_experiments` |
