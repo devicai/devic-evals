@@ -70,6 +70,13 @@ The criteria and supervisor report apply to the whole experiment. Filter
 the candidate passed (improvements), both passed or neither passed. Pairs
 match by case and repetition. The URL keeps `candidate` and `change`.
 
+Choose **Compare** on any matched pair to see the last response of each
+configuration side by side. Pick a turn number to compare the same position,
+even when the runs took different paths. Expand a tool reply to see who
+provided it, or follow its link to the original turn. **Supervisor results**
+compares the latest result fields and can hide equal values. Use the arrows
+to browse matching pairs. The URL keeps the candidate run ID in `compare`.
+
 Expand a pair for executor costs and cumulative input tokens on a shared scale.
 Cached tokens are part of input. Each bar opens that turn. The first-turn share
 uses the sum of candidate first-turn costs divided by total candidate cost and

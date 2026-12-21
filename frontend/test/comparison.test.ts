@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { responseAt, sameResponse, resultRows } from '../src/lib/responseComparison.ts';
 import type { Run, Verdict } from '../src/api.ts';
 import { firstTurnComparison, measuredRun, pairRuns } from '../src/lib/comparison.ts';
 
@@ -103,4 +104,47 @@ test('distinguish missing measurements from actual zero costs', () => {
   assert.deepEqual(measuredRun(partial).cumulative, []);
   assert.equal(firstTurnComparison(pairRuns([zero, partial], 'a', 'b')), null);
   assert.equal(firstTurnComparison(pairRuns([zero, run('b', 1, 'pass', [0])], 'a', 'b')), null);
+});
+
+test('show each last response, leaving a gap for a turn only one model reached', () => {
+  const short = run('base', 1, 'pass');
+  const long = run('other', 1, 'pass', [1, 2, 3]);
+  assert.equal(responseAt(short)?.seq, 1);
+  assert.equal(responseAt(long)?.seq, 3);
+  assert.equal(responseAt(long, 2)?.seq, 2);
+  assert.equal(responseAt(short, 2), undefined);
+  assert.equal(sameResponse(responseAt(short, 2), responseAt(long, 2)), false);
+});
+
+test('compare model messages and ordered calls independently of IDs, replies and verdicts', () => {
+  const a = run('base', 1, 'pass').turns[0];
+  const b = run('other', 1, 'fail').turns[0];
+  a.calls = [{ id: 'one', tool: 'find', args: { a: 1, b: 2 } }];
+  b.calls = [{ id: 'two', tool: 'find', args: { b: 2, a: 1 } }];
+  assert.equal(sameResponse(a, b), true);
+  assert.equal(sameResponse(a, { ...b, text: 'Different' }), false);
+  assert.equal(sameResponse(a, { ...b, calls: [] }), false);
+  b.calls[0].args = { b: 2 };
+  assert.equal(sameResponse(a, b), false);
+  assert.equal(
+    sameResponse(
+      { ...a, calls: [...a.calls, ...b.calls] },
+      { ...b, calls: [...b.calls, ...a.calls] },
+    ),
+    false,
+  );
+});
+
+test('compare dynamic result fields with absent values, nulls and nested content', () => {
+  const rows = resultRows(
+    { a: null, b: [{ k: 1, j: 0 }], c: [1, 2], toString: false },
+    { b: [{ j: 0, k: 1 }], c: [2, 1], d: 0 },
+  );
+  assert.deepEqual(
+    rows.filter((r) => r.changed).map((r) => r.key),
+    ['a', 'c', 'toString', 'd'],
+  );
+  assert.deepEqual(rows[0].values, [null, undefined]);
+  assert.deepEqual(rows[3].values, [false, undefined]);
+  assert.deepEqual(resultRows(undefined, {}), []);
 });

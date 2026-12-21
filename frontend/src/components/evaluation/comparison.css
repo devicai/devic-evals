@@ -88,13 +88,13 @@
 }
 .pair-row {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr 1.1fr 1fr;
+  grid-template-columns: 1.2fr 1fr 1fr 1.1fr 1fr 78px;
   align-items: center;
   gap: 4px 12px;
   padding: 9px 6px;
   overflow-wrap: anywhere;
 }
-.pair-row > :last-child {
+.pair-row > :nth-child(5) {
   text-align: right;
 }
 .pair-heading {
@@ -188,9 +188,9 @@
     grid-column: 2;
     text-align: right;
   }
-  .pair-row > :last-child {
+  .pair-row > :nth-child(5) {
     text-align: left;
-    grid-column: 1/-1;
+    grid-column: 1;
   }
   .pair-mini {
     display: inline;
@@ -198,5 +198,105 @@
   }
   .pair > div {
     padding: 8px 0;
+  }
+}
+.pair-row > button {
+  justify-self: end;
+}
+.compare-dialog .ant-modal-title {
+  padding-right: 28px;
+  overflow-wrap: anywhere;
+}
+.response-toolbar,
+.response-nav,
+.response-heading,
+.result-toggle {
+  flex-wrap: wrap;
+}
+.response-toolbar {
+  margin: 14px 0;
+}
+.response-body {
+  max-height: 68vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0 4px 4px;
+}
+.response-body summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.response-body details[open] > summary {
+  margin-bottom: 8px;
+}
+.shared-input,
+.response-nav {
+  margin-bottom: 12px;
+}
+.response-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.response-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid;
+  border-top-width: 3px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.response-heading {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #8883;
+}
+.response-message {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.response-note {
+  font-size: 13px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #8883;
+}
+.response-call {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.response-call code {
+  font-size: 13px;
+}
+.result-toggle {
+  margin: 14px 0;
+}
+.compared-field {
+  margin-top: 12px;
+}
+.compared-field .response-columns {
+  margin-top: 6px;
+}
+@media (max-width: 740px) {
+  .compare-dialog .ant-modal-content {
+    padding: 14px;
+  }
+  .response-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .compared-field .pair-mini {
+    display: block;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .response-body {
+    max-height: 60vh;
+  }
+  .response-toolbar .ant-segmented-item-label {
+    font-size: 12px;
+    padding: 0 7px;
   }
 }
