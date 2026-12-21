@@ -63,6 +63,19 @@ when all its turns pass, the same rule as the pass rate of the service.
 a run in **Runs by case and model** to open it. The address of the **Runs** tab keeps
 the filters (`outcome`, `case`, `model` and `status`), so you can share it.
 
+With complete paired runs, **Summary** compares the first configuration with
+the last by default. Choose a different candidate if there are more than two.
+The criteria and supervisor report apply to the whole experiment. Filter
+**Matched runs** to see where only the baseline passed (regressions), only
+the candidate passed (improvements), both passed or neither passed. Pairs
+match by case and repetition. The URL keeps `candidate` and `change`.
+
+Expand a pair for executor costs and cumulative input tokens on a shared scale.
+Cached tokens are part of input. Each bar opens that turn. The first-turn share
+uses the sum of candidate first-turn costs divided by total candidate cost and
+requires complete usage for both configurations. **All configurations, usage
+and billing** includes coverage and the separate evaluation bill.
+
 **What needs attention** shows the observation of the first turn with the worst
 verdict of each run. **Fields of the run results** counts yes or no answers, short
 repeated texts and numbers in whatever schema the experiment has. It does not say
@@ -146,7 +159,7 @@ a network error opens the same experiment instead of creating another one. Datas
 have no such key, so after an uncertain error the page asks to look at the list.
 
 Pass rate, cost, tokens and latency by model come from the `balance` of the
-service. The frontend only adds up the usage of a single run.
+service. The frontend derives paired changes and first-turn comparisons from reported usage.
 
 `@ant-design/v5-patch-for-react-19` is needed for Ant Design 5 to work with React 19.
 
