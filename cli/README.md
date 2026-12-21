@@ -87,6 +87,17 @@ During supervision, `devic-evals context "$experiment" "$run"` includes a
 `source` returns `referenceContext` alongside the recorded step. A missing
 field means its value was unknown when the dataset was frozen.
 
+## Compare context settings
+
+Use `devic-evals launch "$key" < experiment.json` with the
+[contextVariants example](../API.md#context-variants). The execution host must
+support the requested policies. Use `inspect "$experiment"` to match
+`runs[].contextVariantId` to `contextVariants[].id` and read each
+`turns[].contextReport`. Check the policy in `context "$experiment" "$run"`
+under `agentSetup.contextVariant`. Run `results "$experiment"` to review
+`balance.metrics` and `balance.checks`. Use `compactions` and `offloadTurns`
+to require activation. The executor totals include the compactor charge.
+
 ## Trace a simulated reply to the dataset
 
 With a reader or author key, use `inspect` to find the evaluated run ID and the

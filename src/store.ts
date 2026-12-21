@@ -216,6 +216,9 @@ export class Store {
               mode: x.mode,
               status: x.status,
               models: x.models,
+              ...(x.contextVariants
+                ? { contextVariants: x.contextVariants.map(({ id }: { id: string }) => ({ id })) }
+                : {}),
               ...(x.reasoningEfforts ? { reasoningEfforts: x.reasoningEfforts } : {}),
               datasetId: x.datasetId,
             }),

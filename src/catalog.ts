@@ -136,11 +136,11 @@ export function effectiveCatalog(e: Experiment | Draft, r?: Run): Catalog {
 }
 export type BoundRun = { e: Experiment; d: Dataset; r: Run };
 
-export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, value: unknown, subject = 'catalog data'): T {
   const result = schema.safeParse(value);
   if (!result.success)
     throw new BadRequestException(
-      'Invalid catalog data at ' + result.error.issues[0].path.join('.'),
+      'Invalid ' + subject + ' at ' + result.error.issues[0].path.join('.'),
     );
   return result.data;
 }

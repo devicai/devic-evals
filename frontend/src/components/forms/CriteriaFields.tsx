@@ -1,13 +1,4 @@
-import {
-  AutoComplete,
-  Button,
-  Col,
-  Form,
-  Input,
-  InputNumber,
-  Row,
-  Select,
-} from 'antd';
+import { AutoComplete, Button, Col, Form, Input, InputNumber, Row, Select } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
 import { comparesModels } from '../../lib/drafts';
@@ -25,6 +16,8 @@ const UNITS: Record<string, string> = {
 const HELP: Record<string, string> = {
   passRate: 'Runs in which every turn passed.',
   resultRate: 'Runs whose result has "true" in the chosen field.',
+  compactions: 'Completed model checkpoints, excluding degraded summaries.',
+  offloadTurns: 'Inferences with older messages replaced or omitted.',
   regressions: 'Runs that the baseline passed and this model did not.',
   savingsPct: 'How much less it costs than the baseline.',
   costUsd: 'Total cost of the model, without the supervisor.',
@@ -52,6 +45,7 @@ function Criterion({
   cases: string[];
   paths: string[];
 }) {
+  const variants = Form.useWatch('contextVariants');
   const metric: string = Form.useWatch(['criteria', name, 'metric']);
   const last = models[models.length - 1];
   return (
@@ -78,10 +72,14 @@ function Criterion({
           ]}
         >
           <Select
-            options={Object.entries(METRIC_LABELS).map(([value, label]) => ({
-              value,
-              label,
-            }))}
+            options={Object.entries(METRIC_LABELS)
+              .filter(
+                ([name]) => variants?.length || !['compactions', 'offloadTurns'].includes(name),
+              )
+              .map(([value, label]) => ({
+                value,
+                label,
+              }))}
           />
         </Form.Item>
       </Col>
@@ -97,10 +95,7 @@ function Criterion({
               { max: 256, message: 'Use 256 characters or fewer' },
             ]}
           >
-            <AutoComplete
-              placeholder="/correct"
-              options={paths.map((value) => ({ value }))}
-            />
+            <AutoComplete placeholder="/correct" options={paths.map((value) => ({ value }))} />
           </Form.Item>
         </Col>
       )}
@@ -136,20 +131,22 @@ function Criterion({
         <Form.Item
           label="Configuration"
           name={[name, 'model']}
-          dependencies={['models', 'reasoningEfforts', 'baseline', ['criteria', name, 'metric']]}
+          dependencies={[
+            'models',
+            'reasoningEfforts',
+            'contextVariants',
+            'baseline',
+            ['criteria', name, 'metric'],
+          ]}
           rules={[
             {
               validator: (_, value) => {
                 if (!value) return Promise.resolve();
                 if (!models.includes(value)) {
-                  return Promise.reject(
-                    new Error('This configuration is not in the experiment'),
-                  );
+                  return Promise.reject(new Error('This configuration is not in the experiment'));
                 }
                 return comparesModels(metric) && value === models[0]
-                  ? Promise.reject(
-                      new Error('Choose a configuration other than the baseline'),
-                    )
+                  ? Promise.reject(new Error('Choose a configuration other than the baseline'))
                   : Promise.resolve();
               },
             },
@@ -210,9 +207,7 @@ export function CriteriaFields(props: {
           <Button
             type="dashed"
             icon={<FontAwesomeIcon icon={faPlus} />}
-            onClick={() =>
-              add({ metric: 'passRate', op: '>=', value: 90, severity: 'block' })
-            }
+            onClick={() => add({ metric: 'passRate', op: '>=', value: 90, severity: 'block' })}
           >
             Add criterion
           </Button>

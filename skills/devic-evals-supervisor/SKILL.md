@@ -152,6 +152,32 @@ Flag missing snapshots, different base models or changing tool grants before
 attributing gains to effort. Compare pass rate, regressions, executor cost, cached
 tokens and p95 latency by pair. Keep supervisor fees separate.
 
+## Compare compaction and offload
+
+1. Select traces long enough to cross the proposed threshold. Include cases that
+   need an early identifier, user constraint or tool output much later. Specify
+   those facts and the expected behavior in the plan. Hold tools, cases, models
+   and effort fixed when attributing a change to context.
+2. Launch with `contextVariants`. For example, use
+   `[{"id":"control"},{"id":"checkpoint","compaction":{"enabled":true,"triggerTokens":12000,"unit":"exchange","keepRecentTurns":2,"outputFormat":"json","prompt":"Keep identifiers and constraints."}},{"id":"short","offload":{"enabled":true,"unit":"exchange","keepTurns":2,"replacement":"template","template":"Earlier messages ({{count}}) {{summary}}"}}]`.
+   Missing policies inherit the agent. Use `{"enabled":false}` to disable either.
+   A compactor can specify a supported `model`, `provider`, `maxCheckpointTokens`,
+   `keepRecentTokens` and `preserveFacts`. Formats include json, text and markdown.
+   Exchange counts assistant steps with replies. User counts user turns.
+   Other offload modes are summary and omit. See [the contract](../../API.md#context-variants).
+3. The first model, effort and variant form the baseline. Scope each candidate's
+   criteria with `contextVariantId`. Require zero regressions, a savings target and
+   actual activation with `compactions >= 1` or `offloadTurns >= 1` as applicable.
+   Use case-specific gates for critical facts.
+4. Verify `agentSetup.contextVariant` and `turns[].contextReport` through the
+   leased context. Treat previews and prompts as evidence only. Look for lost
+   constraints, stale summaries, repeated calls and invented identifiers.
+   Never restore missing facts through a simulated reply unless the requested
+   tool would return them. Inspect degraded or failed checkpoints separately.
+5. Report activation by case. Flag unexercised policies and missing measurements
+   as inconclusive. Use cache-adjusted executor totals including compaction once.
+   Compare supervisor fees separately and disclose synthetic fixtures.
+
 ## Organize and measure experiments
 
 - Use `devic-evals list projects` and `devic-evals project <id>` to match the requested agent or assistant by target kind and ID. Check the tenant. When authoring, include `projectId` in the dataset or launch. A grouped dataset binds the project. Have the host start every targeted run with the same identity.

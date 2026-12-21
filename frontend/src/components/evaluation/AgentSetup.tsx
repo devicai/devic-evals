@@ -1,3 +1,4 @@
+import { Policy } from './ContextComparison';
 import { useState } from 'react';
 import { Alert, Card, Collapse, Descriptions, Select, Space, Tag, Typography } from 'antd';
 import { Link } from 'react-router';
@@ -26,6 +27,7 @@ export function AgentSetup({ experiment, run }: { experiment: Experiment; run?: 
   const path = '/experiments/' + encodeURIComponent(experiment.id);
   const title = current.caseId + ' · ' + configurationLabel(current) + ' · #' + current.repetition;
   const tools = setup?.fixedTools;
+  const variant = experiment.contextVariants?.find((v) => v.id === current.contextVariantId);
   return (
     <Space direction="vertical" size={12} style={{ width: '100%', overflowWrap: 'anywhere' }}>
       <Card size="small" title="Agent configuration">
@@ -118,6 +120,11 @@ export function AgentSetup({ experiment, run }: { experiment: Experiment; run?: 
           />
         )}
       </Card>
+      {variant && (
+        <Card size="small" title={'Context · ' + variant.id}>
+          <Policy variant={variant} />
+        </Card>
+      )}
       {!setup && current.turns[0]?.visibleTools && (
         <Card title="Tools visible on turn 1" size="small">
           <Typography.Paragraph type="secondary">

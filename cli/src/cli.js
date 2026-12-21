@@ -55,6 +55,9 @@ Input and output
              maxMeanRunDurationMs, maxMeanTokensPerRun. Override in launch.goals.
   launch     Optional reasoningEfforts: ["inherit","low"] runs each model at
              both settings. Compare against the first model and effort pair.
+             Optional contextVariants: [{"id":"control"},{"id":"short","offload":
+             {"enabled":true,"unit":"exchange","keepTurns":2,"replacement":"summary"}}].
+             Scope checks with contextVariantId. See API.md for compaction options.
   inspect    Resolve runs[].host.setupId in agentSetups for the initial prompt,
              fixed tools and base/effective settings. Use catalog for Smart Tools.
   context    agentSetup describes the first inference when captured.

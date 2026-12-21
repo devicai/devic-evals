@@ -22,11 +22,7 @@ function RunChip({ run, to, regression }: { run: Run; to: string; regression: bo
   const colors = useOutcomeColors();
   const outcome = outcomeOf(run);
   const { background, border } = colors(outcome);
-  const text = [
-    outcomeLabel(outcome),
-    runDetails(run),
-    regression && 'the baseline passed',
-  ]
+  const text = [outcomeLabel(outcome), runDetails(run), regression && 'the baseline passed']
     .filter(Boolean)
     .join(' · ');
   return (
@@ -52,7 +48,14 @@ export function CaseMatrix({ experiment }: { experiment: Experiment }) {
   const { id, runs, models } = experiment;
   const worse = regressions(runs, models[0]);
   return (
-    <Card size="small" title={experiment.reasoningEfforts?.length ? 'Runs by case and configuration' : 'Runs by case and model'}>
+    <Card
+      size="small"
+      title={
+        experiment.contextVariants?.length || experiment.reasoningEfforts?.length
+          ? 'Runs by case and configuration'
+          : 'Runs by case and model'
+      }
+    >
       <Table<MatrixRow>
         size="small"
         rowKey="caseId"

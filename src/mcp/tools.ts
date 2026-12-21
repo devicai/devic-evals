@@ -1,5 +1,6 @@
 import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
 import { projectSchema, goalsSchema, archiveSchema, membershipSchema } from '../projects';
+import { variantsSchema, contextReportSchema } from '../context-variants';
 import { effort } from '../agent-setup';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -258,6 +259,11 @@ export const tools = [
       draftId: id.optional(),
       toolSubsets: subsetSchema.optional(),
       models: z.array(id),
+      contextVariants: variantsSchema
+        .optional()
+        .describe(
+          'Cross named context variants with each model and effort. Omitted policies inherit host defaults. The first variant is the baseline.',
+        ),
       reasoningEfforts: z
         .array(effort)
         .min(1)
@@ -280,6 +286,8 @@ export const tools = [
             'savingsPct',
             'tokens',
             'latencyP95Ms',
+            'compactions',
+            'offloadTurns',
             'resultRate',
           ]),
           op: z.enum(['>=', '<=', '==', '!=', '>', '<']),
@@ -287,6 +295,7 @@ export const tools = [
           severity: z.enum(['warn', 'block']).optional(),
           model: id.optional(),
           reasoningEffort: effort.optional(),
+          contextVariantId: id.optional(),
           caseId: id.optional(),
           path: id.optional(),
         }),
@@ -326,6 +335,7 @@ export const tools = [
     {
       ...run,
       turn: z.strictObject({
+        contextReport: contextReportSchema.optional(),
         catalogId: id.optional(),
         visibleTools: z.array(id).optional(),
         id,

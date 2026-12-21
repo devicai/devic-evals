@@ -1,3 +1,4 @@
+import { variantSchema } from './context-variants';
 import { z } from 'zod/v4';
 
 export const effort = z.enum([
@@ -15,6 +16,7 @@ const name = z
   .max(256)
   .refine((value) => !!value.trim());
 export const setupSchema = z.strictObject({
+  contextVariant: variantSchema.optional(),
   baseModel: name.optional(),
   baseReasoningEffort: name.nullable().optional(),
   reasoningEffort: name.nullable(),

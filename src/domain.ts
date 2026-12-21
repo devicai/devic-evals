@@ -5,6 +5,12 @@ import {
 } from '@nestjs/common';
 import { control, parse, type Target, type Catalog, type Binding, type Control } from './catalog';
 import Ajv, { ValidateFunction } from 'ajv/dist/2020';
+import {
+  variantsSchema,
+  contextReportSchema,
+  type ContextReport,
+  type ContextVariant,
+} from './context-variants';
 import type { Goals } from './projects';
 import { effort, type AgentSetup } from './agent-setup';
 import { randomUUID } from 'node:crypto';
@@ -41,6 +47,8 @@ export interface Usage {
   latencyMs: number;
 }
 export interface Turn {
+  contextReport?: ContextReport;
+  inferenceUsage?: Usage;
   catalogId?: string;
   visibleTools?: string[];
   id: string;
@@ -62,6 +70,7 @@ export interface Decision {
   patch?: Json;
 }
 export interface Run {
+  contextVariantId?: string;
   archivedAt?: string;
   reasoningEffort?: string;
   toolSubset?: string[];
@@ -97,6 +106,7 @@ export interface Result {
   reason: string;
 }
 export interface Rule {
+  contextVariantId?: string;
   reasoningEffort?: string;
   name: string;
   metric: string;
@@ -108,6 +118,7 @@ export interface Rule {
   severity?: 'warn' | 'block';
 }
 export interface Plan {
+  contextVariants?: ContextVariant[];
   reasoningEfforts?: string[];
   catalog?: Binding;
   name: string;
@@ -262,7 +273,7 @@ const ops: Record<string, (x: number, y: number) => boolean> = {
 export function experiment(p: unknown, d: Dataset, id: string): Experiment {
   fields(
     p,
-    'name datasetId models reasoningEfforts repetitions mode runSchema experimentSchema criteria instructions',
+    'name datasetId models reasoningEfforts contextVariants repetitions mode runSchema experimentSchema criteria instructions',
   );
 
   assert(
@@ -274,6 +285,10 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
       (p.instructions === undefined || typeof p.instructions === 'string'),
     'Invalid experiment',
   );
+  const variants: (string | undefined)[] =
+    p.contextVariants === undefined
+      ? [undefined]
+      : parse(variantsSchema, p.contextVariants, 'context variants').map((v) => v.id);
   const efforts = p.reasoningEfforts ?? ['inherit'];
   assert(
     p.reasoningEfforts !== null &&
@@ -286,16 +301,21 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
     finite(p.repetitions) &&
       Number.isInteger(p.repetitions) &&
       p.repetitions > 0 &&
-      p.repetitions * p.models.length * efforts.length * d.cases.length <= 500,
+      p.repetitions * p.models.length * efforts.length * variants.length * d.cases.length <= 500,
     'Expected 1 to 500 runs',
   );
   schema(p.runSchema);
   schema(p.experimentSchema);
   assert(Array.isArray(p.criteria), 'Missing criteria');
   for (const rule of p.criteria) {
-    fields(rule, 'name metric op value severity model reasoningEffort caseId path');
+    fields(
+      rule,
+      'name metric op value severity model reasoningEffort contextVariantId caseId path',
+    );
     assert(
-      string(rule.name) &&
+      (p.contextVariants !== undefined ||
+        !['compactions', 'offloadTurns'].includes(String(rule.metric))) &&
+        string(rule.name) &&
         string(rule.op) &&
         Object.hasOwn(ops, rule.op) &&
         finite(rule.value) &&
@@ -307,6 +327,8 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
           'savingsPct',
           'tokens',
           'latencyP95Ms',
+          'compactions',
+          'offloadTurns',
           'resultRate',
         ].includes(rule.metric),
       'Invalid criterion',
@@ -316,6 +338,8 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
         (rule.model === undefined || (string(rule.model) && p.models.includes(rule.model))) &&
         (rule.reasoningEffort === undefined ||
           (string(rule.reasoningEffort) && efforts.includes(rule.reasoningEffort))) &&
+        (rule.contextVariantId === undefined ||
+          (string(rule.contextVariantId) && variants.includes(rule.contextVariantId))) &&
         (rule.caseId === undefined || d.cases.some((c) => c.id === rule.caseId)),
       'Invalid criterion scope',
     );
@@ -328,7 +352,8 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
     if (['regressions', 'savingsPct'].includes(rule.metric))
       assert(
         (rule.model ?? p.models.at(-1)) !== p.models[0] ||
-          (rule.reasoningEffort ?? efforts.at(-1)) !== efforts[0],
+          (rule.reasoningEffort ?? efforts.at(-1)) !== efforts[0] ||
+          (rule.contextVariantId ?? variants.at(-1)) !== variants[0],
         'Comparison requires a candidate',
       );
   }
@@ -337,17 +362,19 @@ export function experiment(p: unknown, d: Dataset, id: string): Experiment {
     for (let i = 1; i <= p.repetitions; i++)
       for (const model of p.models)
         for (const reasoningEffort of efforts)
-          runs.push({
-            ...(p.reasoningEfforts ? { reasoningEffort } : {}),
-            id: randomUUID(),
-            model,
-            caseId: item.id,
-            repetition: i,
-            status: 'ready',
-            turns: [],
-            state: {},
-            readSteps: [],
-          });
+          for (const contextVariantId of variants)
+            runs.push({
+              ...(contextVariantId ? { contextVariantId } : {}),
+              ...(p.reasoningEfforts ? { reasoningEffort } : {}),
+              id: randomUUID(),
+              model,
+              caseId: item.id,
+              repetition: i,
+              status: 'ready',
+              turns: [],
+              state: {},
+              readSteps: [],
+            });
   return {
     ...(p as unknown as Plan),
     id,
@@ -372,7 +399,11 @@ export function validateUsage(u: unknown): asserts u is Usage {
   );
 }
 export function turn(run: Run, x: unknown): Turn {
-  fields(x, 'id seq text calls final usage visibleTools catalogId');
+  fields(x, 'id seq text calls final usage visibleTools catalogId contextReport');
+  if (x.contextReport !== undefined) {
+    const report = parse(contextReportSchema, x.contextReport, 'context report');
+    if (report.compaction?.usage) validateUsage(report.compaction.usage);
+  }
   if (x.visibleTools !== undefined) assert(unique(x.visibleTools), 'Invalid visible tools');
   if (x.catalogId !== undefined) assert(string(x.catalogId), 'Invalid catalog ID');
   assert(
@@ -406,7 +437,8 @@ export function turn(run: Run, x: unknown): Turn {
           text,
           calls,
           final,
-          ...(usage ? { usage } : {}),
+          ...(prev.contextReport ? { contextReport: prev.contextReport } : {}),
+          ...(prev.inferenceUsage ? { usage: prev.inferenceUsage } : usage ? { usage } : {}),
           ...(prev.visibleTools ? { visibleTools: prev.visibleTools } : {}),
           ...(prev.catalogId ? { catalogId: prev.catalogId } : {}),
         },
@@ -421,6 +453,24 @@ export function turn(run: Run, x: unknown): Turn {
     'Wait for the previous response or check the sequence',
   );
   const t = { ...x, eventId: randomUUID(), createdAt: now() } as Turn;
+  // Hosts submit primary inference separately. All existing display, billing and
+  // comparison paths consume the inclusive executor meter exactly once.
+  if (t.contextReport?.compaction) {
+    const c = t.contextReport.compaction.usage;
+    const u = t.usage;
+    if (u) t.inferenceUsage = u;
+    t.usage =
+      u && c
+        ? {
+            inputTokens: u.inputTokens + c.inputTokens,
+            outputTokens: u.outputTokens + c.outputTokens,
+            cachedTokens: u.cachedTokens + c.cachedTokens,
+            costUsd: u.costUsd + c.costUsd,
+            latencyMs: u.latencyMs + c.latencyMs,
+          }
+        : undefined;
+    if (t.usage) validateUsage(t.usage);
+  }
   run.turns.push(t);
   run.status = 'waiting';
   return t;
@@ -470,14 +520,17 @@ function pointer(obj: unknown, path: string): unknown {
 }
 export function balance(e: Experiment) {
   const efforts = e.reasoningEfforts ?? ['inherit'];
-  const config = (model: string, level: string) => ({
+  const variants = e.contextVariants?.map((v) => v.id) ?? [undefined];
+  const config = (model: string, level: string, contextVariantId?: string) => ({
+    ...(contextVariantId ? { contextVariantId } : {}),
     model,
     ...(e.reasoningEfforts ? { reasoningEffort: level } : {}),
   });
-  const pick = (model: string, level: string, caseId?: string) =>
+  const pick = (model: string, level: string, variant: string | undefined, caseId?: string) =>
     e.runs.filter(
       (r) =>
         r.model === model &&
+        r.contextVariantId === variant &&
         (r.reasoningEffort ?? 'inherit') === level &&
         (!caseId || caseId === r.caseId),
     );
@@ -490,6 +543,13 @@ export function balance(e: Experiment) {
       .map((r) => r.turns.reduce((n, t) => n + (t.usage?.latencyMs ?? 0), 0))
       .sort((a, b) => a - b);
     return {
+      ...(e.contextVariants
+        ? {
+            compactions: turns.filter((t) => t.contextReport?.compaction?.status === 'applied')
+              .length,
+            offloadTurns: turns.filter((t) => (t.contextReport?.offloadedMessages ?? 0) > 0).length,
+          }
+        : {}),
       runs: rows.length,
       passRate: (100 * rows.filter(ok).length) / rows.length,
       costUsd: measured ? sum('costUsd') : null,
@@ -499,16 +559,19 @@ export function balance(e: Experiment) {
     };
   }
   const metrics = e.models.flatMap((model) =>
-    efforts.map((level) => ({
-      ...config(model, level),
-      ...totals(pick(model, level)),
-    })),
+    efforts.flatMap((level) =>
+      variants.map((variant) => ({
+        ...config(model, level, variant),
+        ...totals(pick(model, level, variant)),
+      })),
+    ),
   );
   const checks = e.criteria.map((rule) => {
     const model = rule.model ?? e.models[e.models.length - 1];
     const level = rule.reasoningEffort ?? efforts[efforts.length - 1];
-    const rows = pick(model, level, rule.caseId),
-      base = pick(e.models[0], efforts[0], rule.caseId),
+    const variant = rule.contextVariantId ?? variants.at(-1);
+    const rows = pick(model, level, variant, rule.caseId),
+      base = pick(e.models[0], efforts[0], variants[0], rule.caseId),
       a = totals(base),
       b = totals(rows);
     let actual: number | null;
@@ -523,10 +586,10 @@ export function balance(e: Experiment) {
       actual = values.every((v) => typeof v === 'boolean')
         ? (100 * values.filter(Boolean).length) / rows.length
         : null;
-    } else actual = b[rule.metric as keyof typeof b];
+    } else actual = b[rule.metric as keyof typeof b] ?? null;
     return {
       ...rule,
-      ...config(model, level),
+      ...config(model, level, variant),
       actual,
       passed: actual !== null && ops[rule.op](actual, rule.value),
     };

@@ -41,7 +41,7 @@ Read `goalReport` on the experiment or its results. It contains `status` and `ch
 ## Datasets and experiments
 
 - POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
-- POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],reasoningEfforts?:string[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
+- POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],reasoningEfforts?:string[],contextVariants?:ContextVariant[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
 - GET /experiments?limit=20&offset=0 lists summaries `{id,name,mode,status,createdAt,models,datasetId}`. GET /experiments/:id returns the summary plus `{runs,runSchema,experimentSchema,criteria,instructions,results,balance}`. The rest of the paths below are relative to /experiments/:id.
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
 - POST /cancel stops further work.
@@ -275,9 +275,79 @@ Read `agentSetups[run.host.setupId]` on the experiment or `agentSetup` in the
 leased run context. Shared snapshots are stored once per experiment. Absence means
 unknown. Historical reference prompts cannot establish the evaluated agent's setup.
 
+## Context variants
+
+Add `contextVariants` to an experiment to compare memory policies on the same
+inputs. Without it, existing hosts keep their usual behavior. For example, add
+these fields to a [launch request](#datasets-and-experiments).
+
+```json
+{
+  "models": ["original"],
+  "contextVariants": [
+    {"id":"current"},
+    {"id":"compact","compaction":{
+      "enabled":true, "triggerTokens":12000, "keepRecentTurns":2,
+      "unit":"exchange", "keepRecentTokens":6000, "maxCheckpointTokens":900,
+      "model":"gpt-4o", "provider":"open-ai", "outputFormat":"markdown",
+      "prompt":"Preserve record IDs, user constraints and pending work.",
+      "preserveFacts":true
+    }},
+    {"id":"short","offload":{
+      "enabled":true, "unit":"exchange", "keepTurns":2, "keepUserMessages":true,
+      "replacement":"template", "template":"Earlier messages ({{count}})\n{{summary}}"
+    }}
+  ],
+  "criteria":[
+    {"name":"Triggered","contextVariantId":"compact","metric":"compactions","op":">=","value":1},
+    {"name":"Replaced","contextVariantId":"short","metric":"offloadTurns","op":">=","value":1},
+    {"name":"Protect quality","contextVariantId":"short","metric":"regressions","op":"==","value":0},
+    {"name":"Spend less","contextVariantId":"short","metric":"savingsPct","op":">=","value":15}
+  ]
+}
+```
+
+- Use 1–32 unique IDs of up to 48 letters, digits, hyphens or underscores, starting with a letter or digit. The product of cases, repetitions, models, effort levels and variants cannot exceed 500 runs. Each run stores `contextVariantId`. The first combination is the baseline. Each missing criterion dimension selects its last value. Repeat quality and cost checks for each candidate you intend to approve.
+- Omit either policy to inherit that part of the target configuration. Use `{"enabled":false}` to turn it off. A custom policy replaces that part for this run. To measure against a full history, explicitly disable both in the control. To test combined behavior, put both policies in the same variant.
+- Both policies accept `unit`. The default `user` counts user turns. Use `exchange` to count assistant steps including their tool replies, especially in a single-request agent loop. Use positive integers for limits. Prompt and template lengths are limited to 16,000 characters.
+- Compaction runs first. `triggerTokens` is the token threshold for attempting a checkpoint. The Devic host counts the current effective history and tool overhead, then requires at least four eligible messages and 2,400 eligible tokens. A threshold alone cannot force a checkpoint. `keepRecentTurns` and `keepRecentTokens` bound the recent tail (defaults 3 and 20,000). The latest step stays intact. `maxCheckpointTokens` caps the adaptive summary budget (minimum cap 400). The separate extracted facts section defaults on.
+- Omit `model` to use the executor model. A different provider requires an explicit model. Select models and providers supported by the host. A custom `prompt` sets the summary instructions. `outputFormat` accepts `json` (the native structured checkpoint, default), `text` and `markdown`. Free-form summaries are stored inside the checkpoint wrapper.
+- Offload keeps the last `keepTurns` available after compaction. In Devic, `keepUserMessages` defaults to true for exchanges and false for user turns. System instructions and pinned content stay in context. Set `replacement` to `summary` for line summaries, `omit` to remove older content, or `template` with a required `template` for a literal or interpolated replacement. Devic wraps replacements in `<earlier_context>`. Each contiguous block can interpolate `{{count}}` and `{{summary}}`. The original transcript remains available for review.
+
+### Host reporting
+
+The execution host implements the transformations. Evals stores the plan, verifies
+acknowledgement and records the measurements. Read `contextVariant` from run
+`/input`, configure the native engine, and echo the entire object in
+`setup.contextVariant` at `/start` before inference. Reject unsupported settings.
+Every variant turn requires a `contextReport`, including controls and skips.
+For example, a turn with a successful checkpoint may include these fields.
+
+```json
+{
+  "usage":{"inputTokens":1910,"cachedTokens":100,"outputTokens":60,"costUsd":0.002,"latencyMs":620},
+  "contextReport":{
+    "beforeTokens":12400,"afterTokens":1520,"offloadedMessages":0,
+    "compaction":{"status":"applied","model":"gpt-4o","passes":1,"preview":"Record A is pending.",
+      "usage":{"inputTokens":11200,"cachedTokens":0,"outputTokens":410,"costUsd":0.01,"latencyMs":900}}
+  }
+}
+```
+
+History counts are estimates before and after the transformations, excluding
+tool schemas. Use optional `skip` for a skipped checkpoint, `injectedPreview`
+for replacements and `compaction.status` of `applied`, `degraded` or `failed`
+for attempts. Limit both previews to 2,000 characters and exclude secrets.
+Supply primary inference usage alone in the request's `usage` and all compaction
+passes together in `contextReport.compaction.usage`. On read, `inferenceUsage`
+preserves the primary measurement when compaction ran and `usage` includes both
+once. Missing usage for either leaves inclusive cost, latency and token metrics
+unknown. Keep supervisor fees separate. Check actual activation, regressions and
+cache-adjusted charges before interpreting changes in history length.
+
 ## Comparison rules
 
-Each item in `criteria` accepts `{name,metric,op,value,model?,reasoningEffort?,caseId?,severity?,path?}`. Operators are `>=`, `<=`, `==`, `!=`, `>` and `<`. The default model is the last in the list. Set `model` explicitly to gate each candidate in a larger sweep. Scope by case to protect a specific cohort. Here is a sample policy.
+Each item in `criteria` accepts `{name,metric,op,value,model?,reasoningEffort?,contextVariantId?,caseId?,severity?,path?}`. Operators are `>=`, `<=`, `==`, `!=`, `>` and `<`. The default model is the last in the list. Set `model` explicitly to gate each candidate in a larger sweep. Scope by case to protect a specific cohort. Here is a sample policy.
 
 ```json
 [
@@ -294,11 +364,13 @@ Each item in `criteria` accepts `{name,metric,op,value,model?,reasoningEffort?,c
 | resultRate | Percentage of latest run results with a true boolean at the required JSON Pointer in path |
 | regressions | Count of baseline passes that lost pass status for the same case and repetition |
 | costUsd | Sum of executor charges in USD |
-| savingsPct | Percentage decrease in executor cost relative to the first model |
+| savingsPct | Percentage decrease in executor cost relative to the first configuration |
+| compactions | Successful checkpoints in the selected variant |
+| offloadTurns | Assistant turns with one or more offloaded messages |
 | tokens | Executor input plus output tokens |
 | latencyP95Ms | Nearest-rank 95th percentile of per-run summed executor latency in milliseconds |
 
-Both `regressions` and `savingsPct` require a separate baseline. Missing measurements, missing booleans and zero denominators yield null and fail the affected check. `balance` is null until all runs are graded. It then contains per-model `metrics`, evaluated `checks` with `actual` and `passed`, and `approved`. Approval requires all blocking checks to pass. Severity defaults to `block`. With only warnings or no checks, approval is null. A completed experiment can fail its gates.
+Both `regressions` and `savingsPct` require a separate baseline. Missing measurements, missing booleans and zero denominators yield null and fail the affected check. `balance` is null until all runs are graded. It then contains per-configuration `metrics`, evaluated `checks` with `actual` and `passed`, and `approved`. Approval requires all blocking checks to pass. Severity defaults to `block`. With only warnings or no checks, approval is null. A completed experiment can fail its gates.
 
 ## Metering
 

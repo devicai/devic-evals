@@ -19,6 +19,7 @@ import {
   projectSchema,
   goalReport,
 } from './projects';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
@@ -309,15 +310,27 @@ export class Evaluations {
     const visible = e.runs.filter((r) => includeArchived === 'true' || !r.archivedAt);
     const data = visible
       .slice(+offset, +offset + +limit)
-      .map(({ id, caseId, model, reasoningEffort, repetition, status, archivedAt }) => ({
-        id,
-        caseId,
-        model,
-        reasoningEffort,
-        repetition,
-        status,
-        archivedAt,
-      }));
+      .map(
+        ({
+          id,
+          caseId,
+          model,
+          reasoningEffort,
+          contextVariantId,
+          repetition,
+          status,
+          archivedAt,
+        }) => ({
+          id,
+          caseId,
+          model,
+          reasoningEffort,
+          contextVariantId,
+          repetition,
+          status,
+          archivedAt,
+        }),
+      );
     return {
       data,
       pagination: {
@@ -355,6 +368,9 @@ export class Evaluations {
     const d = await this.db.getDataset(a.scope, e.datasetId);
     return {
       input: context(e, d, r).input,
+      ...(r.contextVariantId
+        ? { contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId) }
+        : {}),
       model: r.model,
       ...(r.reasoningEffort ? { reasoningEffort: r.reasoningEffort } : {}),
       ...(e.catalog ? { catalog: e.catalog } : {}),
@@ -390,7 +406,14 @@ export class Evaluations {
           'Initial tool outside run subset',
         );
       }
-      if (r.reasoningEffort && r.model !== 'original')
+      conflict(
+        isDeepStrictEqual(
+          setup?.contextVariant,
+          e.contextVariants?.find((v) => v.id === r.contextVariantId),
+        ),
+        'Host did not acknowledge the requested context variant',
+      );
+      if ((r.reasoningEffort || r.contextVariantId) && r.model !== 'original')
         conflict(model === r.model, 'Host did not apply the requested model');
       if (r.reasoningEffort && r.reasoningEffort !== 'inherit') {
         conflict(
@@ -427,6 +450,11 @@ export class Evaluations {
         );
       if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
         throw new ForbiddenException('Reserved for another host');
+      if (r.contextVariantId)
+        conflict(
+          !!r.host?.setupId && !!(body as { contextReport?: unknown })?.contextReport,
+          'Start the context variant and report each turn',
+        );
       const t = turn(r, body);
       if (t.catalogId) conflict(t.catalogId === e.catalog?.id, 'Different catalog version');
       if (e.catalogSnapshot && r.toolSubset) {
@@ -512,6 +540,7 @@ export class Evaluations {
       status,
       results,
       balance,
+      contextVariants: e.contextVariants,
       billing: usage,
       goals: e.goals,
       ...goalReport(e, usage.combined.costUsd),

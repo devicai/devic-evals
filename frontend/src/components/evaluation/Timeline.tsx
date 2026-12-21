@@ -1,3 +1,4 @@
+import { ContextDetail } from './ContextComparison';
 import { evidencePath, resolveEvidence, sameOutput } from '../../lib/evidence';
 import { useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router';
@@ -185,6 +186,7 @@ function TurnEntries({
   const { usage, decision } = turn;
   return (
     <>
+      {turn.contextReport && <ContextDetail report={turn.contextReport} />}
       <Entry
         icon={faCommentDots}
         title={
@@ -378,9 +380,7 @@ export function Timeline({
             turn={item}
             dataset={dataset}
             onBack={item === turn ? onBack : undefined}
-            callRef={(id) =>
-              mark(item === turn && id === call?.id, { display: 'grid', gap: 12 })
-            }
+            callRef={(id) => mark(item === turn && id === call?.id, { display: 'grid', gap: 12 })}
           />
         </section>
       ))}

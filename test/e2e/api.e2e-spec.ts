@@ -619,6 +619,88 @@ test('the MCP switch disables transport without affecting the REST API', async (
   await api('/mcp', undefined, {}, 405, 'DELETE');
 });
 
+test('binds a named context variant to the host, supervisor and cost history', async () => {
+  const { req } = await launch();
+  const contextVariant = {
+    id: 'trim',
+    compaction: {
+      enabled: true,
+      triggerTokens: 9000,
+      model: 'compact',
+      prompt: 'Keep IDs',
+      outputFormat: 'text',
+    },
+    offload: {
+      enabled: true,
+      keepTurns: 1,
+      unit: 'exchange',
+      replacement: 'template',
+      template: 'Earlier {{count}}',
+    },
+  };
+  const client = await mcp({ 'x-api-key': key, 'x-client-uid': 'a' });
+  try {
+    const e = await invoke(client, 'create_experiment', {
+      ...req,
+      contextVariants: [{ id: 'base' }, contextVariant],
+      idempotencyKey: randomUUID(),
+    });
+    const path = '/experiments/' + e.id;
+    const run = path + '/runs/' + e.runs[1].id;
+    expect((await api(run + '/input')).contextVariant).toEqual(contextVariant);
+    const binding = {
+      executionId: randomUUID(),
+      kind: 'agent',
+      target: 'fixture',
+      provider: 'local',
+      model: e.models[0],
+    };
+    const headers = { 'x-evals-host': randomUUID() };
+    const setup = { reasoningEffort: null, systemPrompt: 'test', fixedTools: [], contextVariant };
+    await api(run + '/turns', text, headers, 409);
+    await api(
+      run + '/start',
+      { ...binding, setup: { ...setup, contextVariant: { id: 'trim' } } },
+      headers,
+      409,
+    );
+    await api(run + '/start', { ...binding, setup }, headers);
+    await api(run + '/turns', text, headers, 409);
+    const usage = { inputTokens: 20, outputTokens: 4, cachedTokens: 8, latencyMs: 2, costUsd: 0.1 };
+    const contextReport = {
+      beforeTokens: 9001,
+      afterTokens: 300,
+      offloadedMessages: 5,
+      compaction: { status: 'applied', usage },
+    };
+    const turn = { ...text, usage, contextReport };
+    await api(run + '/turns', turn, headers);
+    await api(run + '/turns', turn, headers);
+    await api(
+      run + '/turns',
+      { ...turn, contextReport: { ...contextReport, afterTokens: 0 } },
+      headers,
+      409,
+    );
+    const lease = await api(path + '/leases', { owner: 'qa' });
+    const context = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
+    expect(context.contextVariant).toEqual(contextVariant);
+    expect(context.run.turns[0]).toMatchObject({
+      contextReport,
+      inferenceUsage: usage,
+      usage: { costUsd: 0.2 },
+    });
+    expect((await api(path)).billing.executor).toMatchObject({
+      tokens: 48,
+      cached: 16,
+      costUsd: 0.2,
+    });
+    await api(path + '/cancel', {}, {}, 200);
+  } finally {
+    await client.close();
+  }
+});
+
 test('requires a confirmed effort and exposes only the reserved setup in run context', async () => {
   const { req } = await launch();
   const e = await api(

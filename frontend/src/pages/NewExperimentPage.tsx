@@ -1,3 +1,4 @@
+import { ContextFields, validateVariants } from '../components/forms/ContextFields';
 import { ProjectSelect, useProjects } from '../components/evaluation/Organization';
 import { GoalList, GoalFields } from '../components/evaluation/Goals';
 import {
@@ -29,6 +30,7 @@ import {
   type ApiError,
   type Goals,
   type Criterion,
+  type ContextVariant,
   type ExperimentInput,
 } from '../api';
 import { CriteriaFields } from '../components/forms/CriteriaFields';
@@ -81,6 +83,7 @@ const EXPERIMENT_SCHEMA = {
 };
 
 interface Draft {
+  contextVariants?: ContextVariant[];
   name: string;
   datasetId?: string;
   catalogJson?: string;
@@ -118,15 +121,18 @@ const toInput = (draft: Draft): ExperimentInput => ({
     : {}),
   mode: draft.mode,
   models: orderModels(draft.models, draft.baseline),
+  ...(draft.contextVariants?.length ? { contextVariants: draft.contextVariants } : {}),
   ...(draft.reasoningEfforts?.length ? { reasoningEfforts: draft.reasoningEfforts } : {}),
   repetitions: draft.repetitions,
   runSchema: JSON.parse(draft.runSchema),
   experimentSchema: JSON.parse(draft.experimentSchema),
   criteria: (draft.criteria ?? []).map((rule) => {
     const criterion = toCriterion(rule);
-    const selected = configurations(draft.models, draft.reasoningEfforts).find(
-      (item) => configurationLabel(item) === criterion.model,
-    );
+    const selected = configurations(
+      draft.models,
+      draft.reasoningEfforts,
+      draft.contextVariants,
+    ).find((item) => configurationLabel(item) === criterion.model);
     return selected ? { ...criterion, ...selected } : criterion;
   }),
   ...(draft.instructions?.trim() ? { instructions: draft.instructions } : {}),
@@ -151,6 +157,7 @@ function ExperimentForm() {
     /* form validation below */
   }
   const models = Form.useWatch('models', form) ?? [];
+  const variants = Form.useWatch('contextVariants', form);
   const efforts = Form.useWatch('reasoningEfforts', form);
   const baseline = Form.useWatch('baseline', form);
   const repetitions = Form.useWatch('repetitions', form) ?? 0;
@@ -172,7 +179,9 @@ function ExperimentForm() {
   const dataset = chosen.data ?? undefined;
   const projectId = dataset?.projectId ?? chosenProject;
   const defaults = projects.data?.find((p) => p.id === projectId)?.goals ?? {};
-  const ordered = configurations(orderModels(models, baseline), efforts).map(configurationLabel);
+  const ordered = configurations(orderModels(models, baseline), efforts, variants).map(
+    configurationLabel,
+  );
   const runs = (dataset?.cases.length ?? 0) * ordered.length * repetitions;
   const options = (datasets.data?.data ?? [])
     .filter((item) => !chosenProject || !item.projectId || item.projectId === chosenProject)
@@ -458,6 +467,12 @@ function ExperimentForm() {
             />
           </Form.Item>
         )}
+        <Form.Item
+          name="contextVariants"
+          rules={[{ validator: (_, value) => validateVariants(value) }]}
+        >
+          <ContextFields />
+        </Form.Item>
         {ordered.length > 1 && (
           <Typography.Paragraph>
             Baseline <Typography.Text strong>{ordered[0]}</Typography.Text>

@@ -40,6 +40,7 @@ export function context(e: Experiment, d: Dataset, r: Run) {
   const c = d.cases.find((x) => x.id === r.caseId)!;
   return {
     run: publicRun(r, e),
+    contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId),
     ...(r.host?.setupId ? { agentSetup: e.agentSetups?.[r.host.setupId] } : {}),
     input: c.input,
     plan: c.plan,

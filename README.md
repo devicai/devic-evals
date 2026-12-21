@@ -76,6 +76,20 @@ See the [REST contract](API.md) or [local Swagger UI](http://127.0.0.1:3100/api/
 
 Use **Projects** to group datasets and experiments by agent or assistant. Set defaults for cost, pass rate, time between messages, run duration and tokens. Review the measured values in the experiment summary. The synthetic `examples/reasoning-effort.mjs` example includes one missed goal. The **Show archived** filter restores visibility without changing the historical sample. See [projects and goals](API.md#projects-goals-and-archiving) for exact semantics.
 
+## Compare compaction and context offload
+
+In **New experiment**, choose **Compare context settings** or add
+[context variants](API.md#context-variants) to a launch request. Compare the
+same cases with different summary models, prompts, output formats, token
+thresholds and recent history windows. A compatible host applies the settings.
+Check activation and compaction charges in **Context management** and open
+each turn for checkpoint and replacement previews.
+
+With the local API running and the environment above configured, run
+`node examples/context-variants.mjs` to create a synthetic project with four
+policies. The example scripts all metrics and one lost identifier so you can
+review a regression without calling a model.
+
 ## How to integrate a host
 
 1. Have an authoring agent inspect authorized historical executions in the source system. Record coverage, gaps, replay suitability, input, prompt, tools, event dependencies, expectations and relevant reference IDs in each case. The agent determines evidence sufficiency. The API checks that references exist.

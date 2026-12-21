@@ -199,6 +199,10 @@ export class ApiController {
           type: 'object',
           required: ['systemPrompt', 'fixedTools', 'reasoningEffort'],
           properties: {
+            contextVariant: {
+              type: 'object',
+              description: 'Echo the complete contextVariant from run input after applying it.',
+            },
             baseModel: { type: 'string' },
             baseReasoningEffort: { type: 'string', nullable: true },
             reasoningEffort: { type: 'string', nullable: true },

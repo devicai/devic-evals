@@ -2,6 +2,14 @@
 
 Use a Streamable HTTP client at `http://127.0.0.1:3100/api/v1/mcp` or the frontend origin at `http://127.0.0.1:5173/api/v1/mcp`. Enable `mcp.enabled: true` in the server configuration. Each POST authenticates independently. No sticky routing or long-lived MCP session is needed. The evaluation session, its state, leases and results persist in MongoDB.
 
+## Compare context policies
+
+Send [contextVariants](API.md#context-variants) in `create_experiment`.
+Use `contextVariantId` to target a criterion, including `compactions`,
+`offloadTurns`, `regressions` and `savingsPct`. Inspect the active policy in
+`get_run_context` under `agentSetup.contextVariant` and the measurements in
+each turn's `contextReport`. Only the execution host transforms the history.
+
 ## Reference context
 
 With `create_dataset`, include each reference's historical `systemPrompt` and

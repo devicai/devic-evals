@@ -1,11 +1,8 @@
+import { ContextComparison } from './ContextComparison';
 import type { ReactNode } from 'react';
 import { Alert, Card, Space, Table, Tag, Typography, theme } from 'antd';
 import type { Criterion, Experiment } from '../../api';
-import {
-  countVerdicts,
-  EXPERIMENT_SCOPE,
-  savings,
-} from '../../lib/evaluation';
+import { countVerdicts, EXPERIMENT_SCOPE, savings } from '../../lib/evaluation';
 import {
   formatCost,
   formatDuration,
@@ -16,7 +13,7 @@ import {
 } from '../../lib/format';
 import { checkScale, experimentResult } from '../../lib/visual';
 import { CaseMatrix } from './CaseMatrix';
-import {GoalsCard} from './Goals';
+import { GoalsCard } from './Goals';
 import { ExperimentOverview } from './ExperimentOverview';
 import { Issues } from './Issues';
 import { Meter } from './Meter';
@@ -54,8 +51,7 @@ function Compared({
 
 function Metrics({ experiment }: { experiment: Experiment }) {
   const { models, runs, balance } = experiment;
-  const official = (model: string) =>
-    balance?.metrics.find((item) => item.model === model);
+  const official = (model: string) => balance?.metrics.find((item) => item.model === model);
   const baselineCost = official(models[0])?.costUsd ?? null;
   const all = balance?.metrics ?? [];
   const reported = runs.some((run) => run.turns.some((turn) => turn.usage));
@@ -63,7 +59,16 @@ function Metrics({ experiment }: { experiment: Experiment }) {
   if (models.length < 2 && !reported) return null;
 
   return (
-    <Card size="small" title={experiment.reasoningEfforts?.length ? 'Metrics by model and reasoning effort' : 'Metrics by model'}>
+    <Card
+      size="small"
+      title={
+        experiment.contextVariants?.length
+          ? 'Metrics by configuration'
+          : experiment.reasoningEfforts?.length
+            ? 'Metrics by model and reasoning effort'
+            : 'Metrics by model'
+      }
+    >
       <Table
         size="small"
         rowKey="model"
@@ -77,13 +82,20 @@ function Metrics({ experiment }: { experiment: Experiment }) {
         }))}
         columns={[
           {
-            title: experiment.reasoningEfforts?.length ? 'Configuration' : 'Model',
+            title:
+              experiment.contextVariants?.length || experiment.reasoningEfforts?.length
+                ? 'Configuration'
+                : 'Model',
             render: (_, row) => {
-              const resolved = new Set(row.runs.flatMap(({ host }) => {
-                if (!host?.setupId) return [];
-                const setup = experiment.agentSetups?.[host.setupId];
-                return setup ? [host.model + ' · ' + (setup.reasoningEffort ?? 'Provider default')] : [];
-              }));
+              const resolved = new Set(
+                row.runs.flatMap(({ host }) => {
+                  if (!host?.setupId) return [];
+                  const setup = experiment.agentSetups?.[host.setupId];
+                  return setup
+                    ? [host.model + ' · ' + (setup.reasoningEffort ?? 'Provider default')]
+                    : [];
+                }),
+              );
               return (
                 <>
                   <Space>
@@ -91,9 +103,13 @@ function Metrics({ experiment }: { experiment: Experiment }) {
                     {row.index === 0 && <BaselineTag />}
                   </Space>
                   {resolved.size > 1 ? (
-                    <div><Text type="warning">Multiple execution settings</Text></div>
+                    <div>
+                      <Text type="warning">Multiple execution settings</Text>
+                    </div>
                   ) : resolved.size === 1 && !resolved.has(row.model) ? (
-                    <div><Text type="secondary">Executed as {Array.from(resolved)[0]}</Text></div>
+                    <div>
+                      <Text type="secondary">Executed as {Array.from(resolved)[0]}</Text>
+                    </div>
                   ) : null}
                 </>
               );
@@ -117,17 +133,14 @@ function Metrics({ experiment }: { experiment: Experiment }) {
             title: 'Cost',
             render: (_, row) => {
               const saved =
-                row.index === 0
-                  ? null
-                  : savings(baselineCost, row.metrics?.costUsd ?? null);
+                row.index === 0 ? null : savings(baselineCost, row.metrics?.costUsd ?? null);
               return (
                 <Compared value={row.metrics?.costUsd} values={all.map((item) => item.costUsd)}>
                   {formatCost(row.metrics?.costUsd)}
                   {saved !== null && saved !== 0 && (
                     <div>
                       <Text type={saved > 0 ? 'success' : 'danger'}>
-                        {formatPercent(Math.abs(saved))}{' '}
-                        {saved > 0 ? 'less' : 'more'} than baseline
+                        {formatPercent(Math.abs(saved))} {saved > 0 ? 'less' : 'more'} than baseline
                       </Text>
                     </div>
                   )}
@@ -146,9 +159,7 @@ function Metrics({ experiment }: { experiment: Experiment }) {
                 {formatNumber(row.metrics?.tokens)}
                 {row.metrics?.cachedTokens != null && (
                   <div>
-                    <Text type="secondary">
-                      {formatNumber(row.metrics.cachedTokens)} cached
-                    </Text>
+                    <Text type="secondary">{formatNumber(row.metrics.cachedTokens)} cached</Text>
                   </div>
                 )}
               </Compared>
@@ -167,9 +178,7 @@ function Metrics({ experiment }: { experiment: Experiment }) {
           },
           {
             title: 'Turns',
-            render: (_, row) => (
-              <VerdictSummary count={countVerdicts(row.runs)} />
-            ),
+            render: (_, row) => <VerdictSummary count={countVerdicts(row.runs)} />,
           },
         ]}
       />
@@ -251,7 +260,8 @@ function Criteria({ experiment }: { experiment: Experiment }) {
   if (!rows.length) return null;
 
   return (
-    <Card size="small"
+    <Card
+      size="small"
       id="criteria"
       title="Acceptance criteria"
       extra={
@@ -324,9 +334,7 @@ function Criteria({ experiment }: { experiment: Experiment }) {
               ) : row.passed ? (
                 <Tag color="success">Met</Tag>
               ) : (
-                <Tag color={row.severity === 'warn' ? 'orange' : 'red'}>
-                  Not met
-                </Tag>
+                <Tag color={row.severity === 'warn' ? 'orange' : 'red'}>Not met</Tag>
               ),
           },
         ]}
@@ -352,9 +360,10 @@ export function Summary({ experiment }: { experiment: Experiment }) {
         />
       )}
       <ExperimentOverview experiment={experiment} />
-      <GoalsCard goals={experiment.goals} report={experiment.goalReport}/>
+      <GoalsCard goals={experiment.goals} report={experiment.goalReport} />
       <Issues experiment={experiment} />
       <Metrics experiment={experiment} />
+      <ContextComparison experiment={experiment} />
       <Card size="small" id="experiment-result" title="Supervisor conclusion">
         {experimentResult(experiment.results) ? (
           <ResultVersions results={experiment.results} scope={EXPERIMENT_SCOPE} empty="" />
