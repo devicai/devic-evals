@@ -75,6 +75,53 @@ const decision = {
   patch: { orders: { A: 'sent' }, draft: null },
 };
 
+test('project defaults, archive and listing commands work without a lease', async () => {
+  const goals = { maxTotalCostUsd: 0.03, minPassRate: 92 };
+  const steps = [
+    [['create-project'], 'POST', '/projects', { name: 'Demo', goals }],
+    [['project', 'p'], 'GET', '/projects/p'],
+    [['set-goals', 'p'], 'PUT', '/projects/p/goals', goals],
+    [
+      ['list', 'datasets', '--project', 'p', '--include-archived'],
+      'GET',
+      '/datasets?projectId=p&includeArchived=true',
+    ],
+    [
+      ['assign', 'datasets', 'd', 'none'],
+      'POST',
+      '/membership',
+      undefined,
+      { kind: 'datasets', id: 'd', projectId: null },
+    ],
+    [['list', 'runs', '--experiment', 'e'], 'GET', '/experiments/e/runs'],
+    [
+      ['archive', 'runs', 'r', '--experiment', 'e'],
+      'POST',
+      '/archive',
+      undefined,
+      { kind: 'runs', id: 'r', experimentId: 'e', archived: true },
+    ],
+    [
+      ['restore', 'projects', 'p'],
+      'POST',
+      '/archive',
+      undefined,
+      { kind: 'projects', id: 'p', archived: false },
+    ],
+  ];
+  for (const [args, method, path, input, expected = input] of steps) {
+    const result = await cli(args, { input });
+    assert.equal(result.code, 0, result.stderr);
+    const req = requests.at(-1);
+    assert.equal(req.method, method);
+    assert.equal(req.url, '/api/v1' + path);
+    assert.deepEqual(req.body, expected);
+    assert.equal(req.headers['x-evals-lease'], undefined);
+  }
+  assert.notEqual((await cli(['archive', 'runs', 'r'])).code, 0);
+  assert.equal(requests.length, steps.length);
+});
+
 const routes = [
   ['renew', ['renew', 'exp'], 'POST', '/experiments/exp/leases/renew'],
   ['release', ['release', 'exp'], 'POST', '/experiments/exp/leases/release'],

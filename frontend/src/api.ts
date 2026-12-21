@@ -9,7 +9,39 @@ export type ExperimentStatus =
 export type RunStatus = 'ready' | 'waiting' | 'grading' | 'completed' | 'cancelled';
 export type Verdict = 'pass' | 'review' | 'fail';
 
-export interface ExperimentSummary {
+export interface Grouped {
+  projectId?: string;
+  archivedAt?: string;
+}
+export interface Goals {
+  maxTotalCostUsd?: number;
+  minPassRate?: number;
+  maxMeanMessageLatencyMs?: number;
+  maxMeanRunDurationMs?: number;
+  maxMeanTokensPerRun?: number;
+}
+export interface GoalReport {
+  status: 'met' | 'unknown' | 'pending' | 'cancelled' | 'missed';
+  checks: {
+    metric: keyof Goals;
+    target: number;
+    actual: number | null;
+    op: string;
+    passed: boolean | null;
+  }[];
+}
+export interface ProjectInput {
+  name: string;
+  target?: { kind: string; target: string };
+  goals?: Goals;
+}
+export interface Project extends ProjectInput {
+  id: string;
+  createdAt: string;
+  archivedAt?: string;
+}
+export type Collection = 'datasets' | 'projects' | 'experiments';
+export interface ExperimentSummary extends Grouped {
   id: string;
   name: string;
   mode: 'external' | 'internal';
@@ -68,6 +100,7 @@ export interface AgentSetup {
 }
 
 export interface Run {
+  archivedAt?: string;
   reasoningEffort?: string;
   host?: {
     setupId?: string;
@@ -137,6 +170,8 @@ export interface Billing {
 }
 
 export interface ExperimentInput {
+  projectId?: string;
+  goals?: Goals;
   catalog?: {
     name: string;
     version: string;
@@ -159,6 +194,8 @@ export interface ExperimentInput {
 }
 
 export interface Experiment extends ExperimentSummary {
+  goals?: Goals;
+  goalReport?: GoalReport;
   agentSetups?: Record<string, AgentSetup>;
   catalog?: { id: string; mode: 'dynamic' | 'replay' };
   catalogTarget?: { kind: string; target: string };
@@ -176,7 +213,7 @@ export interface Experiment extends ExperimentSummary {
   internalError?: string;
 }
 
-export interface DatasetSummary {
+export interface DatasetSummary extends Grouped {
   id: string;
   name: string;
   createdAt: string;
@@ -185,6 +222,7 @@ export interface DatasetSummary {
 }
 
 export interface DatasetInput {
+  projectId?: string;
   name: string;
   cases: {
     id: string;
@@ -200,7 +238,7 @@ export interface DatasetInput {
   }[];
 }
 
-export interface Dataset extends DatasetInput {
+export interface Dataset extends DatasetInput, Grouped {
   id: string;
   createdAt: string;
 }
@@ -281,7 +319,7 @@ function explain(status: number, body: unknown) {
 }
 
 interface Options {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -357,8 +395,45 @@ export async function getSession(signal: AbortSignal, candidate?: string): Promi
   };
 }
 
-export const listExperiments = (limit: number, offset: number, signal: AbortSignal) =>
-  read<Page<ExperimentSummary>>(`/experiments?limit=${limit}&offset=${offset}`, signal);
+export const listProjects = async (signal: AbortSignal, includeArchived = false) => {
+  const all: Project[] = [];
+  for (;;) {
+    const page = await read<Page<Project>>(
+      '/projects?limit=100&offset=' + all.length + '&includeArchived=' + includeArchived,
+      signal,
+    );
+    all.push(...page.data);
+    if (!page.pagination.hasMore || !page.data.length) return all;
+  }
+};
+export const createProject = (body: ProjectInput) =>
+  write<Project>('/projects', { method: 'POST', body });
+export const setGoals = (projectId: string, body: Goals) =>
+  write<Project>('/projects/' + id(projectId) + '/goals', { method: 'PUT', body });
+export const setArchived = (
+  kind: Collection | 'runs',
+  entityId: string,
+  archived: boolean,
+  experimentId?: string,
+) => write('/archive', { method: 'POST', body: { kind, id: entityId, archived, experimentId } });
+export const assignProject = (
+  kind: 'datasets' | 'experiments',
+  entityId: string,
+  projectId: string | null,
+) => write('/membership', { method: 'POST', body: { kind, id: entityId, projectId } });
+const filters = (archived: boolean, projectId?: string) =>
+  (archived ? '&includeArchived=true' : '') + (projectId ? '&projectId=' + id(projectId) : '');
+export const listExperiments = (
+  limit: number,
+  offset: number,
+  signal: AbortSignal,
+  archived = false,
+  projectId?: string,
+) =>
+  read<Page<ExperimentSummary>>(
+    `/experiments?limit=${limit}&offset=${offset}${filters(archived, projectId)}`,
+    signal,
+  );
 
 export const getExperiment = (experimentId: string, signal: AbortSignal) =>
   read<Experiment>(`/experiments/${id(experimentId)}`, signal);
@@ -381,8 +456,17 @@ export const retryExperiment = (experimentId: string) =>
     method: 'POST',
   });
 
-export const listDatasets = (limit: number, offset: number, signal: AbortSignal) =>
-  read<Page<DatasetSummary>>(`/datasets?limit=${limit}&offset=${offset}`, signal);
+export const listDatasets = (
+  limit: number,
+  offset: number,
+  signal: AbortSignal,
+  archived = false,
+  projectId?: string,
+) =>
+  read<Page<DatasetSummary>>(
+    `/datasets?limit=${limit}&offset=${offset}${filters(archived, projectId)}`,
+    signal,
+  );
 
 export const getDataset = (datasetId: string, signal: AbortSignal) =>
   read<Dataset>(`/datasets/${id(datasetId)}`, signal);

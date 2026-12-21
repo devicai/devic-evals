@@ -23,6 +23,7 @@ function packet(e: Experiment, d: Dataset, event: Pending) {
       ...common,
       instructions: e.instructions,
       criteria: e.criteria,
+      goals: e.goals,
       models: e.models,
       reasoningEfforts: e.reasoningEfforts,
       runs: e.runs.map((r) => ({

@@ -14,6 +14,7 @@ export function Input(action: keyof typeof permissions, nested?: string) {
     'scope',
     'idempotencyKey',
   ]);
+  if (action === 'archive') transportFields.delete('experimentId');
   for (const field of transportFields) delete schema.properties?.[field];
   schema.required = schema.required?.filter((field) => !transportFields.has(field));
   return ApiBody({ schema: nested ? (schema.properties?.[nested] as object) : schema });

@@ -2,6 +2,42 @@
 
 The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when authentication is enabled. Trusted adapters supply any configured extension headers such as `x-client-uid`. Identifiers are opaque strings. Errors use HTTP status and `message`. Lists return `{data,pagination:{total,offset,limit,hasMore}}`.
 
+## Projects, goals and archiving
+
+Projects are optional, tenant-scoped groups of datasets and experiments. An author can create one with `POST /projects`. The host supplies the external identity at run start. A project can omit `target` for shared evaluations.
+
+```json
+{
+  "name": "Contact search",
+  "target": { "kind": "agent", "target": "contacts-demo" },
+  "goals": {
+    "maxTotalCostUsd": 0.02,
+    "minPassRate": 95,
+    "maxMeanMessageLatencyMs": 2000,
+    "maxMeanRunDurationMs": 5000,
+    "maxMeanTokensPerRun": 2200
+  }
+}
+```
+
+- `GET /projects` and `GET /projects/:id` read projects. `PUT /projects/:id/goals` replaces defaults using the goals object alone. All limits are optional, finite and nonnegative. The percentage is between 0 and 100 inclusive.
+- Optionally set `projectId` on dataset creation or launch. A grouped dataset supplies its project and rejects conflicting launches. A project target requires a matching host reservation via `/start` before turns. Launch copies the project goals. A supplied `goals` replaces the entire set, including `{}` to opt out. Editing defaults or moving an experiment preserves its original goals and any bound target.
+- `POST /membership` accepts `{"kind":"datasets","id":"d","projectId":"p"}`. Use `experiments` to file an experiment or a null projectId to ungroup. Each operation moves just one entity. The cases, references and existing experiment histories remain intact. A targeted project checks existing hosts and rejects unverifiable past executions.
+- `POST /archive` accepts `{"kind":"runs","id":"r","experimentId":"e","archived":true}`. For `projects`, `datasets` or `experiments` omit experimentId. Set archived to false to restore. Only authors can change visibility. Archive preserves execution, evidence, billing and historical metrics. Restore archived datasets and projects before new launches.
+- Lists of projects, datasets, experiments and `GET /experiments/:id/runs` hide archived entries by default. Use `?includeArchived=true` to include them. Dataset and experiment lists also support `?projectId=p` and hide children of archived projects. Filters apply before pagination. Direct detail reads preserve the full manifest, with `archivedAt` on individually archived items.
+
+### Reading goals
+
+Read `goalReport` on the experiment or its results. It contains `status` and `checks[]` with `metric`, `op`, `target`, `actual` and `passed`. The report is omitted without goals. It is pending until completion or while a revised aggregate needs review. Cancellation yields cancelled. A failed check gives missed, otherwise missing data gives unknown and all passing gives met. Unevaluated checks have null actual and passed. Goals are advisory. Execution and the separate model comparison criteria are unchanged.
+
+| Goal | Measurement over all runs and configurations |
+| --- | --- |
+| maxTotalCostUsd | Combined executor and supervisor USD including grading and cache pricing. Any missing charge leaves it unknown. |
+| minPassRate | Percentage of runs where every turn passed. A review counts against this rate. |
+| maxMeanMessageLatencyMs | Mean of all intervals between consecutive assistant turns within a run, measured at server receipt. Includes tool simulation and supervisor waits. Single-turn runs add no intervals. An empty set yields unknown. |
+| maxMeanRunDurationMs | Mean elapsed time from host start to last assistant turn, excluding final grading. Missing host starts yield unknown. |
+| maxMeanTokensPerRun | Mean executor input plus output tokens across each run, cached input counted once. Missing turns' usage yields unknown. |
+
 ## Datasets and experiments
 
 - POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.

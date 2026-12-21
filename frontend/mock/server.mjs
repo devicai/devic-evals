@@ -499,9 +499,12 @@ const profiles = [
   },
 ];
 
-const summary = ({ id, name, mode, status, createdAt, models, reasoningEfforts, datasetId }) => ({
+const projects=[];
+const summary = ({ id, name,projectId,archivedAt, mode, status, createdAt, models, reasoningEfforts, datasetId }) => ({
   id,
   name,
+  projectId,
+  archivedAt,
   mode,
   status,
   createdAt,
@@ -509,7 +512,8 @@ const summary = ({ id, name, mode, status, createdAt, models, reasoningEfforts, 
   reasoningEfforts,
   datasetId,
 });
-const datasetSummary = ({ id, name, createdAt, cases, references }) => ({
+const datasetSummary = ({ id, name, createdAt, cases, references,projectId,archivedAt }) => ({
+  projectId,archivedAt,
   id,
   name,
   createdAt,
@@ -544,8 +548,12 @@ function createExperiment(body, token) {
   if (tokens.has(token)) return tokens.get(token);
   const source = find(datasets, body.datasetId);
   need(body.mode === 'external', 400, 'Internal supervisor is disabled');
+  const projectId=source.projectId??body.projectId;
+  const goals=body.goals??projects.find(p=>p.id===projectId)?.goals;
   const created = {
     ...body,
+    projectId,goals,
+    goalReport:{status:'pending',checks:[]},
     id: `experiment-${randomUUID()}`,
     status: 'running',
     createdAt: new Date().toISOString(),
@@ -601,7 +609,10 @@ function handle({ method, parts, query, body, headers }) {
   }
   need(method === 'GET' || roles.includes('author'), 403, 'Forbidden');
   const route = `${method} ${kind}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
-  const page = (list, shape) => {
+  const page = (entries, shape) => {
+    const list=entries.filter(item=>
+      (!query.has('projectId') || item.projectId===query.get('projectId')) &&
+      (query.get('includeArchived')==='true'|| (!item.archivedAt&&!projects.some(p=>p.id===item.projectId&&p.archivedAt))));
     const offset = Number(query.get('offset') ?? 0);
     const limit = Number(query.get('limit') ?? 20);
     return {
@@ -616,6 +627,21 @@ function handle({ method, parts, query, body, headers }) {
   };
   if (route === 'GET mcp-profiles/:id' && id === 'available-tools') return tools;
   switch (route) {
+    case 'GET projects':
+      return page(projects,p=>p);
+    case 'POST projects': {
+      const project={...body,id:randomUUID(),createdAt:new Date().toISOString()};
+      projects.unshift(project);
+      return project;
+    }
+    case 'PUT projects/:id/goals':
+      return Object.assign(find(projects,id),{goals:body});
+    case 'POST membership':
+      return Object.assign(find(body.kind==='datasets'?datasets:experiments,body.id),{projectId:body.projectId??undefined});
+    case 'POST archive': {
+      const list=body.kind==='runs'?find(experiments,body.experimentId).runs:{projects,experiments,datasets}[body.kind];
+      return Object.assign(find(list,body.id),{archivedAt:body.archived?new Date().toISOString():undefined});
+    }
     case 'GET session':
       return {
         roles,

@@ -45,7 +45,19 @@ const fixedTools = [
 ];
 const args = { email: 'demo@example.invalid' };
 const output = { contactId: 'DEMO-17' };
+const project = await api('/projects', {
+  name: 'Demo · Contactos y objetivos (sintético)',
+  target: { kind: 'agent', target: 'contacts-demo' },
+  goals: {
+    maxTotalCostUsd: 0.02,
+    minPassRate: 95,
+    maxMeanMessageLatencyMs: 2000,
+    maxMeanRunDurationMs: 5000,
+    maxMeanTokensPerRun: 2200,
+  },
+});
 const dataset = await api('/datasets', {
+  projectId: project.id,
   name: 'Demo · Contactos y razonamiento (sintético)',
   references: [
     {
@@ -68,7 +80,7 @@ const schema = { type: 'object' };
 const e = await api(
   '/experiments',
   {
-    name: 'Demo · Reasoning effort (sintético)',
+    name: 'Demo · Objetivos y esfuerzo de razonamiento (sintético)',
     datasetId: dataset.id,
     mode: 'external',
     models: ['original'],
@@ -178,6 +190,12 @@ await respond({
   },
 });
 const saved = await api(path);
+assert.equal(saved.projectId, project.id);
+assert.deepEqual(saved.goals, project.goals);
+assert.equal(saved.goalReport.status, 'missed');
+assert.equal(saved.goalReport.checks.length, 5);
+assert.equal(saved.goalReport.checks.find((c) => c.metric === 'maxMeanTokensPerRun').actual, 2360);
+console.log('Project', project.id);
 assert.equal(saved.balance.metrics.length, 3);
 assert.equal(saved.balance.approved, true);
 console.log(

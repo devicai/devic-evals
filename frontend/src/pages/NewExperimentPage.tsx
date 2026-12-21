@@ -1,10 +1,18 @@
-import { configurationLabel, configurations, effortLevels, effortName } from '../lib/configurations';
+import { ProjectSelect, useProjects } from '../components/evaluation/Organization';
+import { GoalList, GoalFields } from '../components/evaluation/Goals';
+import {
+  configurationLabel,
+  configurations,
+  effortLevels,
+  effortName,
+} from '../lib/configurations';
 import { useRef, useState } from 'react';
 import {
   Alert,
   App,
   Button,
   Card,
+  Checkbox,
   Form,
   Input,
   InputNumber,
@@ -19,6 +27,7 @@ import {
   getDataset,
   listDatasets,
   type ApiError,
+  type Goals,
   type Criterion,
   type ExperimentInput,
 } from '../api';
@@ -115,8 +124,9 @@ const toInput = (draft: Draft): ExperimentInput => ({
   experimentSchema: JSON.parse(draft.experimentSchema),
   criteria: (draft.criteria ?? []).map((rule) => {
     const criterion = toCriterion(rule);
-    const selected = configurations(draft.models, draft.reasoningEfforts)
-      .find((item) => configurationLabel(item) === criterion.model);
+    const selected = configurations(draft.models, draft.reasoningEfforts).find(
+      (item) => configurationLabel(item) === criterion.model,
+    );
     return selected ? { ...criterion, ...selected } : criterion;
   }),
   ...(draft.instructions?.trim() ? { instructions: draft.instructions } : {}),
@@ -126,7 +136,11 @@ function ExperimentForm() {
   const { message } = App.useApp();
   const { session } = useSession();
   const navigate = useNavigate();
-  const wanted = useSearchParams()[0].get('dataset') ?? undefined;
+  const [params] = useSearchParams();
+  const wanted = params.get('dataset') ?? undefined;
+  const projects = useProjects();
+  const [chosenProject, setProject] = useState(params.get('projectId') ?? undefined);
+  const [manualGoals, setManualGoals] = useState<Goals>();
   const [form] = Form.useForm<Draft>();
   const datasetId = Form.useWatch('datasetId', form);
   const catalogJson = Form.useWatch('catalogJson', form);
@@ -156,12 +170,16 @@ function ExperimentForm() {
   const attempt = useRef({ content: '', token: '' });
 
   const dataset = chosen.data ?? undefined;
+  const projectId = dataset?.projectId ?? chosenProject;
+  const defaults = projects.data?.find((p) => p.id === projectId)?.goals ?? {};
   const ordered = configurations(orderModels(models, baseline), efforts).map(configurationLabel);
   const runs = (dataset?.cases.length ?? 0) * ordered.length * repetitions;
-  const options = (datasets.data?.data ?? []).map((item) => ({
-    value: item.id,
-    label: `${item.name} (${item.cases} ${item.cases === 1 ? 'case' : 'cases'}, ${formatDate(item.createdAt)})`,
-  }));
+  const options = (datasets.data?.data ?? [])
+    .filter((item) => !chosenProject || !item.projectId || item.projectId === chosenProject)
+    .map((item) => ({
+      value: item.id,
+      label: `${item.name} (${item.cases} ${item.cases === 1 ? 'case' : 'cases'}, ${formatDate(item.createdAt)})`,
+    }));
   if (dataset && !options.some(({ value }) => value === dataset.id)) {
     options.unshift({ value: dataset.id, label: dataset.name });
   }
@@ -169,6 +187,8 @@ function ExperimentForm() {
   const submit = async (draft: Draft) => {
     setError(undefined);
     const input = toInput(draft);
+    if (projectId) input.projectId = projectId;
+    if (manualGoals !== undefined) input.goals = manualGoals;
     const found = [
       !dataset && 'The dataset has not been loaded yet.',
       runs > MAX_RUNS &&
@@ -219,6 +239,24 @@ function ExperimentForm() {
           <Input placeholder="Order support: large against small" />
         </Form.Item>
         <Form.Item
+          label="Project"
+          extra={
+            dataset?.projectId
+              ? 'From the selected dataset. Choose a different dataset to change project.'
+              : undefined
+          }
+        >
+          <ProjectSelect
+            projects={projects.data}
+            value={projectId}
+            disabled={!!dataset?.projectId}
+            onChange={(v) => {
+              setProject(v);
+              setManualGoals(undefined);
+            }}
+          />
+        </Form.Item>
+        <Form.Item
           label="Dataset"
           name="datasetId"
           rules={[{ required: true, message: 'Choose a dataset' }]}
@@ -236,6 +274,11 @@ function ExperimentForm() {
             showSearch
             optionFilterProp="label"
             loading={datasets.loading || (Boolean(datasetId) && chosen.loading)}
+            onChange={(id) => {
+              const nextProject =
+                datasets.data?.data.find((item) => item.id === id)?.projectId ?? chosenProject;
+              if (nextProject !== projectId) setManualGoals(undefined);
+            }}
             options={options}
           />
         </Form.Item>
@@ -418,7 +461,8 @@ function ExperimentForm() {
         {ordered.length > 1 && (
           <Typography.Paragraph>
             Baseline <Typography.Text strong>{ordered[0]}</Typography.Text>
-            {' · '}{ordered.length} configurations per case
+            {' · '}
+            {ordered.length} configurations per case
           </Typography.Paragraph>
         )}
         <Form.Item
@@ -435,6 +479,25 @@ function ExperimentForm() {
         </Typography.Text>
       </Card>
 
+      <Card title="Experiment goals" style={{ marginBottom: 12 }}>
+        <Typography.Paragraph type="secondary">
+          Evaluate the entire experiment when it finishes. Goals do not stop execution.
+        </Typography.Paragraph>
+        {projectId && (
+          <Checkbox
+            style={{ marginBottom: 12 }}
+            checked={manualGoals !== undefined}
+            onChange={(event) => setManualGoals(event.target.checked ? { ...defaults } : undefined)}
+          >
+            Override project goals for this experiment
+          </Checkbox>
+        )}
+        {projectId && manualGoals === undefined ? (
+          <GoalList goals={defaults} />
+        ) : (
+          <GoalFields value={manualGoals} onChange={setManualGoals} />
+        )}
+      </Card>
       <Card title="Who supervises" style={{ marginBottom: 12 }}>
         <Form.Item
           label="Supervisor"

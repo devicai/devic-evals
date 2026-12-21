@@ -1,3 +1,4 @@
+import {ArchiveAction, ProjectLabel} from '../components/evaluation/Organization';
 import { Alert, Button, Empty, Space, Table, Tabs, Tag } from 'antd';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { getDataset } from '../api';
@@ -29,6 +30,7 @@ function DatasetPage() {
             <PageHeader
               trail={[{ label: 'Datasets', to: '/datasets' }]}
               title={dataset.name}
+              tag={<Space><ProjectLabel projectId={dataset.projectId} kind="datasets"/><ArchiveAction kind="datasets" item={dataset} reload={resource.reload}/></Space>}
               details={`Created ${formatDate(dataset.createdAt)}. Datasets do not change, so that experiments stay comparable.`}
               extra={
                 canWrite && (
@@ -41,7 +43,7 @@ function DatasetPage() {
                       Copy and edit
                     </Button>
                     <Button
-                      type="primary"
+                      type="primary" disabled={!!dataset.archivedAt}
                       onClick={() =>
                         navigate(
                           `/experiments/new?dataset=${encodeURIComponent(dataset.id)}`,

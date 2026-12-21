@@ -1,3 +1,4 @@
+import {ArchiveAction} from '../components/evaluation/Organization';
 import { AgentSetup } from '../components/evaluation/AgentSetup';
 import { configurationLabel } from '../lib/configurations';
 import { useSession } from '../context/SessionContext';
@@ -65,7 +66,7 @@ function RunPage() {
           { label: experiment.name, to: `${experimentPath}?tab=runs` },
         ]}
         title={run.caseId}
-        tag={<StatusTag status={run.status} />}
+        tag={<Space><StatusTag status={run.status} /><ArchiveAction kind="runs" item={run} experimentId={experiment.id} reload={resource.reload}/></Space>}
         details={[
           `${configurationLabel(run)}, ${runDetails(run)}.`,
           usage.measured > 0 &&

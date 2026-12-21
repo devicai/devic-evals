@@ -32,6 +32,22 @@ Both accept the payloads in [API.md](../API.md). Use a new request ID for each e
 and preserve it on retries. `inspect <experimentId>` and `dataset <datasetId>` read
 snapshots with author or reader access. These commands do not send a lease.
 
+## Projects, goals and archive
+
+```sh
+devic-evals list projects
+devic-evals create-project < project.json
+devic-evals project "$PROJECT"
+devic-evals set-goals "$PROJECT" < goals.json
+devic-evals assign datasets "$DATASET" "$PROJECT"
+devic-evals list experiments --project "$PROJECT" --include-archived
+devic-evals archive runs "$RUN" --experiment "$EXPERIMENT"
+devic-evals list runs --experiment "$EXPERIMENT" --include-archived
+devic-evals restore runs "$RUN" --experiment "$EXPERIMENT"
+```
+
+Use the [project example](../API.md#projects-goals-and-archiving) for project.json and its goals object for goals.json. Add `projectId` to a freeze or launch request. Provide launch `goals` to replace project defaults. Check `goalReport` in results. Use `assign experiments` for an existing experiment or `none` as project ID to ungroup. Archive and restore also accept projects, datasets and experiments without the experiment flag. Direct reads retain archived evidence.
+
 ## Tool catalogs
 
 Each experiment has its own catalog. Authors can prepare a

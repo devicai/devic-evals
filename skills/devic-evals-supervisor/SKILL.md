@@ -152,6 +152,14 @@ Flag missing snapshots, different base models or changing tool grants before
 attributing gains to effort. Compare pass rate, regressions, executor cost, cached
 tokens and p95 latency by pair. Keep supervisor fees separate.
 
+## Organize and measure experiments
+
+- Use `devic-evals list projects` and `devic-evals project <id>` to match the requested agent or assistant by target kind and ID. Check the tenant. When authoring, include `projectId` in the dataset or launch. A grouped dataset binds the project. Have the host start every targeted run with the same identity.
+- Use `devic-evals create-project < project.json` with a name, optional target and optional goals. To replace defaults for future launches, use `devic-evals set-goals <id> < goals.json`. Set only requested thresholds. An example goals object is `{"maxTotalCostUsd":0.1,"minPassRate":95,"maxMeanMessageLatencyMs":1500,"maxMeanRunDurationMs":9000,"maxMeanTokensPerRun":3000}`. Launch `goals` replaces all defaults. Omit it to inherit or supply `{}` to disable.
+- Inspect `goalReport.checks` in results. Report target and actual across all configurations, including archived runs. Use combined executor and supervisor cost, all-turn pass percentage and executor tokens including cached input once. Message gaps include simulation. Duration runs from host start to last assistant turn. Treat null as unevaluated. Keep these objectives separate from candidate acceptance checks.
+- Use `list experiments --project <id>` or `list runs --experiment <id>`. Add `--include-archived` to recover hidden items. Only archive or restore when requested. Use `archive runs <runId> --experiment <id>` or `restore runs <runId> --experiment <id>`. For projects, datasets and experiments omit the experiment option. Archiving keeps the original evidence and active runs continue.
+- MCP equivalents include `list_projects`, `get_project`, `create_project`, `set_project_goals`, `set_project`, `list_runs` and `set_archived`.
+
 ## Design a new experiment when requested
 
 Skip this section when an experiment ID is supplied. Use an author credential for setup.

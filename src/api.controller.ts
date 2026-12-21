@@ -67,6 +67,47 @@ export class ApiController {
     return this.evaluations.hostCatalog(a, id, run);
   }
 
+  @Access(...permissions.projects)
+  @Get('projects')
+  projects(
+    @Caller() a: Actor,
+    @Query('limit') limit = '20',
+    @Query('offset') offset = '0',
+    @Query('includeArchived') includeArchived = 'false',
+  ) {
+    return this.evaluations.projects(a, limit, offset, includeArchived);
+  }
+  @Access(...permissions.project)
+  @Get('projects/:id')
+  project(@Caller() a: Actor, @Param('id') id: string) {
+    return this.evaluations.project(a, id);
+  }
+  @Access(...permissions.createProject)
+  @Input('createProject')
+  @Post('projects')
+  createProject(@Caller() a: Actor, @Body() body: unknown) {
+    return this.evaluations.createProject(a, body);
+  }
+  @Access(...permissions.projectGoals)
+  @Input('projectGoals', 'goals')
+  @Put('projects/:id/goals')
+  projectGoals(@Caller() a: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.evaluations.projectGoals(a, id, body);
+  }
+  @Access(...permissions.archive)
+  @Input('archive')
+  @HttpCode(200)
+  @Post('archive')
+  archive(@Caller() a: Actor, @Body() body: unknown) {
+    return this.evaluations.archive(a, body);
+  }
+  @Access(...permissions.membership)
+  @Input('membership')
+  @HttpCode(200)
+  @Post('membership')
+  membership(@Caller() a: Actor, @Body() body: unknown) {
+    return this.evaluations.membership(a, body);
+  }
   @Access(...permissions.createDataset)
   @Input('createDataset')
   @Post('datasets')
@@ -75,8 +116,14 @@ export class ApiController {
   }
   @Access(...permissions.datasets)
   @Get('datasets')
-  datasets(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
-    return this.evaluations.datasets(a, limit, offset);
+  datasets(
+    @Caller() a: Actor,
+    @Query('limit') limit = '20',
+    @Query('offset') offset = '0',
+    @Query('includeArchived') includeArchived = 'false',
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.evaluations.datasets(a, limit, offset, includeArchived, projectId);
   }
   @Access(...permissions.dataset)
   @Get('datasets/:id')
@@ -92,8 +139,25 @@ export class ApiController {
   }
   @Access(...permissions.experiments)
   @Get('experiments')
-  experiments(@Caller() a: Actor, @Query('limit') limit = '20', @Query('offset') offset = '0') {
-    return this.evaluations.experiments(a, limit, offset);
+  experiments(
+    @Caller() a: Actor,
+    @Query('limit') limit = '20',
+    @Query('offset') offset = '0',
+    @Query('includeArchived') includeArchived = 'false',
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.evaluations.experiments(a, limit, offset, includeArchived, projectId);
+  }
+  @Access(...permissions.runs)
+  @Get('experiments/:id/runs')
+  runs(
+    @Caller() a: Actor,
+    @Param('id') id: string,
+    @Query('limit') limit = '20',
+    @Query('offset') offset = '0',
+    @Query('includeArchived') includeArchived = 'false',
+  ) {
+    return this.evaluations.runs(a, id, limit, offset, includeArchived);
   }
   @Access(...permissions.experiment)
   @Get('experiments/:id')

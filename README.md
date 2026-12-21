@@ -23,6 +23,10 @@ Open the [frontend](http://127.0.0.1:5173) and enter the local key. Select **Rem
 
 To supervise manually, run `node examples/demo.mjs` instead of the smoke test. Give the printed experiment ID to an agent with the [supervisor skill](skills/devic-evals-supervisor/SKILL.md) and the CLI environment. The demo host waits up to five minutes per assistant message. The supervisor must finish both grades after the host exits.
 
+## Organize evaluations
+
+Use **Projects** to group datasets and experiments by agent or assistant. Set defaults for cost, pass rate, time between messages, run duration and tokens. Review the measured values in the experiment summary. The synthetic `examples/reasoning-effort.mjs` example includes one missed goal. The **Show archived** filter restores visibility without changing the historical sample. See [projects and goals](API.md#projects-goals-and-archiving) for exact semantics.
+
 ## How to integrate a host
 
 1. Have an authoring agent inspect authorized historical executions in the source system. Record coverage, gaps, replay suitability, input, prompt, tools, event dependencies, expectations and relevant reference IDs in each case. The agent determines evidence sufficiency. The API checks that references exist.

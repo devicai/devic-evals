@@ -5,6 +5,10 @@ cancel experiments and manage MCP profiles. Readers see cases, conversations,
 metrics and every version of each result. It talks to the service described in
 [`../API.md`](../API.md) and does not need Devic.
 
+## Projects and goals
+
+Use Projects to set defaults, then open its datasets or experiments. Select the project name or Unassigned in either list to move an item. A launch inherits the dataset project and can override its goals. The experiment summary shows each measurement and threshold. Use Show archived to include hidden projects, datasets, experiments or runs and Restore to unarchive them. Direct links and aggregate metrics retain the complete history.
+
 ## Run it
 
 Use Node 24 and yarn.
