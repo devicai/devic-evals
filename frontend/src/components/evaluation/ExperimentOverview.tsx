@@ -56,8 +56,8 @@ function OutcomeBar({ experiment }: { experiment: Experiment }) {
             to={runsPath(id, { outcome: [outcome] })}
             aria-label={`${outcomeLabel(outcome)}: ${count[outcome]} of ${runs.length} runs. See them`}
           >
-            <OutcomeIcon outcome={outcome} size={11} />{' '}
-            <Text strong>{count[outcome]}</Text> {outcomeLabel(outcome)}
+            <OutcomeIcon outcome={outcome} size={11} /> <Text strong>{count[outcome]}</Text>{' '}
+            {outcomeLabel(outcome)}
           </Link>
         ))}
       </div>
@@ -65,7 +65,13 @@ function OutcomeBar({ experiment }: { experiment: Experiment }) {
   );
 }
 
-export function ExperimentOverview({ experiment }: { experiment: Experiment }) {
+export function ExperimentOverview({
+  experiment,
+  showConclusions = true,
+}: {
+  experiment: Experiment;
+  showConclusions?: boolean;
+}) {
   const { token } = theme.useToken();
   const { runs, results, balance, criteria, models } = experiment;
   const result = experimentResult(results);
@@ -108,60 +114,62 @@ export function ExperimentOverview({ experiment }: { experiment: Experiment }) {
           ))}
         </section>
 
-        <section
-          aria-label="Conclusions"
-          style={{ display: 'grid', gap: 10, alignContent: 'start' }}
-        >
-          <div>
-            <Text type="secondary">Acceptance criteria</Text>
+        {showConclusions && (
+          <section
+            aria-label="Conclusions"
+            style={{ display: 'grid', gap: 10, alignContent: 'start' }}
+          >
             <div>
-              {!criteria.length ? (
-                'None defined'
-              ) : !balance ? (
-                cancelled ? (
-                  'Not checked'
+              <Text type="secondary">Acceptance criteria</Text>
+              <div>
+                {!criteria.length ? (
+                  'None defined'
+                ) : !balance ? (
+                  cancelled ? (
+                    'Not checked'
+                  ) : (
+                    'Checked when every run is completed'
+                  )
+                ) : balance.approved === null ? (
+                  'Only warnings, nothing blocks approval'
                 ) : (
-                  'Checked when every run is completed'
-                )
-              ) : balance.approved === null ? (
-                'Only warnings, nothing blocks approval'
-              ) : (
-                <a className="link" href="#criteria">
-                  <Tag color={balance.approved ? 'success' : 'red'}>
-                    {balance.approved ? 'Criteria met' : 'Criteria not met'}
-                  </Tag>
-                  {balance.approved
-                    ? `${blocking.length} of ${blocking.length} required`
-                    : `${missed} of ${blocking.length} required missed`}
-                </a>
-              )}
+                  <a className="link" href="#criteria">
+                    <Tag color={balance.approved ? 'success' : 'red'}>
+                      {balance.approved ? 'Criteria met' : 'Criteria not met'}
+                    </Tag>
+                    {balance.approved
+                      ? `${blocking.length} of ${blocking.length} required`
+                      : `${missed} of ${blocking.length} required missed`}
+                  </a>
+                )}
+              </div>
             </div>
-          </div>
-          {models.length === 1 && balance?.metrics[0] && (
+            {models.length === 1 && balance?.metrics[0] && (
+              <div>
+                <Text type="secondary">Pass rate by run</Text>
+                <div>{formatPercent(balance.metrics[0].passRate)}</div>
+              </div>
+            )}
             <div>
-              <Text type="secondary">Pass rate by run</Text>
-              <div>{formatPercent(balance.metrics[0].passRate)}</div>
+              <Text type="secondary">Verdicts by turn</Text>
+              <div>
+                <VerdictSummary count={turns} />
+              </div>
             </div>
-          )}
-          <div>
-            <Text type="secondary">Verdicts by turn</Text>
             <div>
-              <VerdictSummary count={turns} />
+              <Text type="secondary">Supervisor conclusion</Text>
+              <div>
+                {result ? (
+                  <a className="link" href="#experiment-result">
+                    Read version {result.version}
+                  </a>
+                ) : (
+                  `Not written${cancelled ? '' : ' yet'}`
+                )}
+              </div>
             </div>
-          </div>
-          <div>
-            <Text type="secondary">Supervisor conclusion</Text>
-            <div>
-              {result ? (
-                <a className="link" href="#experiment-result">
-                  Read version {result.version}
-                </a>
-              ) : (
-                `Not written${cancelled ? '' : ' yet'}`
-              )}
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
       </div>
     </Card>
   );

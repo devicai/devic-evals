@@ -1,3 +1,6 @@
+import { useSearchParams } from 'react-router';
+import { Comparison } from './Comparison';
+import { pairRuns } from '../../lib/comparison';
 import { ContextComparison } from './ContextComparison';
 import type { ReactNode } from 'react';
 import { Alert, Card, Space, Table, Tag, Typography, theme } from 'antd';
@@ -349,32 +352,80 @@ function Criteria({ experiment }: { experiment: Experiment }) {
 }
 
 export function Summary({ experiment }: { experiment: Experiment }) {
+  const [params] = useSearchParams();
+  const report = (
+    <Card size="small" id="experiment-result" title="Supervisor conclusion">
+      {experimentResult(experiment.results) ? (
+        <ResultVersions results={experiment.results} scope={EXPERIMENT_SCOPE} empty="" />
+      ) : (
+        <Text type="secondary">
+          {experiment.status === 'cancelled'
+            ? 'The experiment was cancelled without a result'
+            : 'The supervisor writes this result when every run is completed'}
+        </Text>
+      )}
+    </Card>
+  );
+  const review = experiment.status === 'review_required' && (
+    <Alert
+      type="warning"
+      showIcon
+      message="The experiment result is waiting for review"
+      description="After a run result is corrected, a supervisor has to revise the experiment result before it counts as completed."
+    />
+  );
+  const { models, balance, runs } = experiment;
+  const candidate = models.slice(1).find((m) => m === params.get('candidate')) ?? models.at(-1);
+  const base = balance?.metrics.find((m) => m.model === models[0]);
+  const next = balance?.metrics.find((m) => m.model === candidate);
+  const pairs =
+    base && next && experiment.status !== 'cancelled' ? pairRuns(runs, models[0], candidate) : [];
+  if (pairs.length && pairs.length === base.runs && pairs.length === next.runs) {
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 12 }}>
+        {review}
+        <Comparison
+          experiment={experiment}
+          pairs={pairs}
+          metrics={[base, next]}
+          criteria={<Criteria experiment={experiment} />}
+          report={report}
+        />
+        <GoalsCard goals={experiment.goals} report={experiment.goalReport} />
+        <ContextComparison experiment={experiment} />
+        <details className="comparison-more">
+          <summary>All configurations, usage and billing</summary>
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <ExperimentOverview experiment={experiment} showConclusions={false} />
+            <Metrics experiment={experiment} />
+            {experiment.billing && (
+              <Card size="small" title="Cost of the evaluation">
+                <UsageSummary billing={experiment.billing} />
+              </Card>
+            )}
+            <RunUsageChart experiment={experiment} />
+          </Space>
+        </details>
+        <details className="comparison-more">
+          <summary>Supervisor observations and run results</summary>
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Issues experiment={experiment} />
+            <ResultFields experiment={experiment} />
+            {models.length > 2 && <CaseMatrix experiment={experiment} />}
+          </Space>
+        </details>
+      </div>
+    );
+  }
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      {experiment.status === 'review_required' && (
-        <Alert
-          type="warning"
-          showIcon
-          message="The experiment result is waiting for review"
-          description="After a run result is corrected, a supervisor has to revise the experiment result before it counts as completed."
-        />
-      )}
+      {review}
       <ExperimentOverview experiment={experiment} />
       <GoalsCard goals={experiment.goals} report={experiment.goalReport} />
       <Issues experiment={experiment} />
       <Metrics experiment={experiment} />
       <ContextComparison experiment={experiment} />
-      <Card size="small" id="experiment-result" title="Supervisor conclusion">
-        {experimentResult(experiment.results) ? (
-          <ResultVersions results={experiment.results} scope={EXPERIMENT_SCOPE} empty="" />
-        ) : (
-          <Text type="secondary">
-            {experiment.status === 'cancelled'
-              ? 'The experiment was cancelled without a result'
-              : 'The supervisor writes this result when every run is completed'}
-          </Text>
-        )}
-      </Card>
+      {report}
       <CaseMatrix experiment={experiment} />
       <ResultFields experiment={experiment} />
       <Criteria experiment={experiment} />
