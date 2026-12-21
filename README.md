@@ -4,6 +4,8 @@ Run an agent in its usual runtime and give it simulated tool responses. An exter
 
 [API contract](API.md) · [Host adapter](examples/host.mjs) · [CLI](cli/README.md) · [Agent skill](skills/README.md) · [Frontend](frontend/README.md) · [MCP tools and profiles](MCP.md)
 
+Devic Evals runs independently of Devic. [Start a local instance](#try-a-complete-experiment) or connect to a running instance with the [local CLI](#install-the-cli-from-source) or [HTTP API](#use-the-http-api-directly).
+
 ## Try a complete experiment
 
 You need Docker Compose and Node 24. From the repository root, run these commands in one shell.
@@ -22,6 +24,53 @@ The smoke test writes a synthetic experiment in the local database. A scripted h
 Open the [frontend](http://127.0.0.1:5173) and enter the local key. Select **Remember on this browser** on a trusted device to reuse it across tabs and visits. The browser uses the same origin for the API, [Swagger](http://127.0.0.1:5173/api/v1/docs) and [Streamable HTTP MCP](http://127.0.0.1:5173/api/v1/mcp). No key is embedded in the build. Stop the services with `docker compose down`. The database volume persists.
 
 To supervise manually, run `node examples/demo.mjs` instead of the smoke test. Give the printed experiment ID to an agent with the [supervisor skill](skills/devic-evals-supervisor/SKILL.md) and the CLI environment. The demo host waits up to five minutes per assistant message. The supervisor must finish both grades after the host exits.
+
+## Connect to a running instance
+
+Both clients use the same service. Set `EVALS_API_URL` to its API root, including `/api/v1`. The Compose example above already sets both variables. For another authenticated instance, load its key into `EVALS_API_KEY` from your environment or secret manager. A reader key is enough for the examples below.
+
+```bash
+export EVALS_API_URL=http://127.0.0.1:3100/api/v1
+```
+
+### Install the CLI from source
+
+The [CLI source](cli/) ships in this repository. It requires Node.js 24 or later and uses only Node built-ins. From the repository root, install the local directory to make `devic-evals` available on your PATH. This works offline and requires no build or registry package.
+
+```bash
+npm install --global --offline ./cli
+devic-evals help
+devic-evals list experiments
+```
+
+Alternatively, run the same client directly from the checkout without installing it.
+
+```bash
+node cli/bin/devic-evals.js list experiments
+```
+
+Copy an experiment ID from `data[].id` into `EXPERIMENT_ID`. Run `devic-evals results "$EXPERIMENT_ID"` to read its results. See the [CLI guide](cli/README.md) for authoring and supervision commands.
+
+### Use the HTTP API directly
+
+Any HTTP client can call the service without Node.js or the CLI. These curl examples list experiments and fetch results for an ID from the first response. The helper sends the key through standard input and omits the header when authentication is disabled.
+
+```bash
+evals_get() {
+  if [ -n "${EVALS_API_KEY:-}" ]; then
+    printf 'x-api-key: %s\n' "$EVALS_API_KEY" | curl -fsS -H @- "$EVALS_API_URL/$1"
+  else
+    curl -fsS "$EVALS_API_URL/$1"
+  fi
+}
+
+evals_get experiments
+printf '\nEnter an experiment ID from data[].id > '
+read -r EXPERIMENT_ID
+evals_get "experiments/$EXPERIMENT_ID/results"
+```
+
+See the [REST contract](API.md) or [local Swagger UI](http://127.0.0.1:3100/api/v1/docs) for request bodies, roles and endpoints. Creating an experiment returns a run manifest. Your [host](#how-to-integrate-a-host) executes those runs.
 
 ## Organize evaluations
 
