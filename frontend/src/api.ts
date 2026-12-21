@@ -16,6 +16,7 @@ export interface ExperimentSummary {
   status: ExperimentStatus;
   createdAt: string;
   models: string[];
+  reasoningEfforts?: string[];
   datasetId: string;
 }
 
@@ -58,7 +59,24 @@ export interface Turn {
   decision?: Decision;
 }
 
+export interface AgentSetup {
+  baseModel?: string;
+  baseReasoningEffort?: string | null;
+  reasoningEffort: string | null;
+  systemPrompt: string;
+  fixedTools: { name: string; description?: string; inputSchema?: Json }[];
+}
+
 export interface Run {
+  reasoningEffort?: string;
+  host?: {
+    setupId?: string;
+    model: string;
+    provider: string;
+    kind: string;
+    target: string;
+    startedAt: string;
+  };
   toolCount?: number;
   id: string;
   caseId: string;
@@ -79,6 +97,7 @@ export interface ResultVersion {
 }
 
 export interface Criterion {
+  reasoningEffort?: string;
   name: string;
   metric: string;
   op: string;
@@ -90,6 +109,7 @@ export interface Criterion {
 }
 
 export interface ModelMetrics {
+  reasoningEffort?: string;
   model: string;
   runs: number;
   passRate: number;
@@ -130,6 +150,7 @@ export interface ExperimentInput {
   datasetId: string;
   mode: 'external' | 'internal';
   models: string[];
+  reasoningEfforts?: string[];
   repetitions: number;
   runSchema: Json;
   experimentSchema: Json;
@@ -138,6 +159,7 @@ export interface ExperimentInput {
 }
 
 export interface Experiment extends ExperimentSummary {
+  agentSetups?: Record<string, AgentSetup>;
   catalog?: { id: string; mode: 'dynamic' | 'replay' };
   catalogTarget?: { kind: string; target: string };
   billing?: Billing & { runs: Record<string, Billing> };

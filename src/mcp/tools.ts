@@ -1,4 +1,5 @@
 import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
+import { effort } from '../agent-setup';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { Actor } from '../access';
@@ -169,6 +170,13 @@ export const tools = [
       draftId: id.optional(),
       toolSubsets: subsetSchema.optional(),
       models: z.array(id),
+      reasoningEfforts: z
+        .array(effort)
+        .min(1)
+        .optional()
+        .describe(
+          'Cross each model with these levels in order. The first pair is the baseline. Inherit uses the agent configuration.',
+        ),
       mode: z.enum(['internal', 'external']),
       repetitions: z.number().int().positive(),
       runSchema: json,
@@ -190,6 +198,7 @@ export const tools = [
           value: z.number(),
           severity: z.enum(['warn', 'block']).optional(),
           model: id.optional(),
+          reasoningEffort: effort.optional(),
           caseId: id.optional(),
           path: id.optional(),
         }),

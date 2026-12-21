@@ -131,6 +131,28 @@ export class ApiController {
         provider: { type: 'string' },
         model: { type: 'string' },
         finalTool: { type: 'string' },
+        setup: {
+          type: 'object',
+          required: ['systemPrompt', 'fixedTools', 'reasoningEffort'],
+          properties: {
+            baseModel: { type: 'string' },
+            baseReasoningEffort: { type: 'string', nullable: true },
+            reasoningEffort: { type: 'string', nullable: true },
+            systemPrompt: { type: 'string' },
+            fixedTools: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  inputSchema: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
       },
     },
   })

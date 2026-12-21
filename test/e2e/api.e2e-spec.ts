@@ -587,6 +587,54 @@ test('the MCP switch disables transport without affecting the REST API', async (
   await api('/mcp', undefined, {}, 405, 'DELETE');
 });
 
+test('requires a confirmed effort and exposes only the reserved setup in run context', async () => {
+  const { req } = await launch();
+  const e = await api(
+    '/experiments',
+    { ...req, models: ['original'], reasoningEfforts: ['inherit', 'low'], criteria: [] },
+    { 'idempotency-key': randomUUID() },
+  );
+  const path = '/experiments/' + e.id;
+  const run = path + '/runs/' + e.runs[1].id;
+  expect(await api(run + '/input')).toMatchObject({ model: 'original', reasoningEffort: 'low' });
+  const headers = { 'x-evals-host': randomUUID() };
+  const binding = {
+    executionId: randomUUID(),
+    kind: 'agent',
+    target: 'fixture',
+    provider: 'local',
+    model: 'sample',
+  };
+  const setup = {
+    baseModel: 'sample',
+    baseReasoningEffort: 'high',
+    reasoningEffort: 'low',
+    systemPrompt: 'Use only the given tools',
+    fixedTools: [{ name: 'find', inputSchema: { type: 'object' } }],
+  };
+  await api(run + '/turns', text, headers, 409);
+  await api(run + '/start', binding, headers, 409);
+  await api(
+    run + '/start',
+    { ...binding, setup: { ...setup, reasoningEffort: 'high' } },
+    headers,
+    409,
+  );
+  await api(run + '/start', { ...binding, setup: { ...setup, token: 'invalid' } }, headers, 400);
+  await api(run + '/start', { ...binding, setup }, headers);
+  const snapshot = await api(path);
+  expect(snapshot.runs[1].host).not.toHaveProperty('keyDigest');
+  expect(snapshot.agentSetups[snapshot.runs[1].host.setupId]).toEqual(setup);
+  const lease = await api(path + '/leases', { owner: 'qa' });
+  const h = { 'x-evals-lease': lease.leaseId };
+  expect((await api(run + '/context', undefined, h)).agentSetup).toEqual(setup);
+  expect(await api(path + '/runs/' + e.runs[0].id + '/context', undefined, h)).not.toHaveProperty(
+    'agentSetup',
+  );
+  await api(path, undefined, { 'x-client-uid': 'b' }, 404);
+  await api(path + '/cancel', {}, {}, 200);
+});
+
 test('one runtime owns the run and its declared final tool receives a real supervisor response', async () => {
   const { run, path } = await launch();
   const binding = {

@@ -28,15 +28,19 @@ export function active(e: Experiment) {
 }
 function publicRun(r: Run, e: Experiment) {
   const copy = { ...r };
-  if (e.catalogSnapshot) copy.toolCount = r.toolSubset?.length ?? e.catalogSnapshot.tools.length;
+  if (e.catalogSnapshot) copy.toolCount = copy.toolSubset?.length ?? e.catalogSnapshot.tools.length;
   delete copy.toolSubset;
   delete copy.catalogResolved;
-  return copy;
+  if (!r.host) return copy;
+  const host: Omit<typeof r.host, 'keyDigest'> & { keyDigest?: string } = { ...r.host };
+  delete host.keyDigest;
+  return { ...copy, host };
 }
 export function context(e: Experiment, d: Dataset, r: Run) {
   const c = d.cases.find((x) => x.id === r.caseId)!;
   return {
     run: publicRun(r, e),
+    ...(r.host?.setupId ? { agentSetup: e.agentSetups?.[r.host.setupId] } : {}),
     input: c.input,
     plan: c.plan,
     referenceIds: c.referenceIds,
@@ -233,11 +237,10 @@ export function view(e: Experiment) {
   const details = { ...e };
   delete details.catalogSnapshot;
   delete details.launchHash;
-  details.runs = e.runs.map((r) => publicRun(r, e));
   delete details.lease;
   delete details.jobId;
   delete details.catalogLookups;
-  return details;
+  return { ...details, runs: e.runs.map((r) => publicRun(r, e)) };
 }
 export function output(r: Run, id: string) {
   const t = r.turns.find((t) => t.id === id);

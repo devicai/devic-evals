@@ -1,3 +1,4 @@
+import { configurationLabel, configurations, effortLevels, effortName } from '../lib/configurations';
 import { useRef, useState } from 'react';
 import {
   Alert,
@@ -77,6 +78,7 @@ interface Draft {
   toolSubsets?: ExperimentInput['toolSubsets'];
   catalogMode?: 'dynamic' | 'replay';
   models: string[];
+  reasoningEfforts?: string[];
   baseline?: string;
   repetitions: number;
   mode: 'external' | 'internal';
@@ -107,10 +109,16 @@ const toInput = (draft: Draft): ExperimentInput => ({
     : {}),
   mode: draft.mode,
   models: orderModels(draft.models, draft.baseline),
+  ...(draft.reasoningEfforts?.length ? { reasoningEfforts: draft.reasoningEfforts } : {}),
   repetitions: draft.repetitions,
   runSchema: JSON.parse(draft.runSchema),
   experimentSchema: JSON.parse(draft.experimentSchema),
-  criteria: (draft.criteria ?? []).map(toCriterion),
+  criteria: (draft.criteria ?? []).map((rule) => {
+    const criterion = toCriterion(rule);
+    const selected = configurations(draft.models, draft.reasoningEfforts)
+      .find((item) => configurationLabel(item) === criterion.model);
+    return selected ? { ...criterion, ...selected } : criterion;
+  }),
   ...(draft.instructions?.trim() ? { instructions: draft.instructions } : {}),
 });
 
@@ -129,6 +137,7 @@ function ExperimentForm() {
     /* form validation below */
   }
   const models = Form.useWatch('models', form) ?? [];
+  const efforts = Form.useWatch('reasoningEfforts', form);
   const baseline = Form.useWatch('baseline', form);
   const repetitions = Form.useWatch('repetitions', form) ?? 0;
   const runSchema = Form.useWatch('runSchema', form);
@@ -147,8 +156,8 @@ function ExperimentForm() {
   const attempt = useRef({ content: '', token: '' });
 
   const dataset = chosen.data ?? undefined;
-  const ordered = orderModels(models, baseline);
-  const runs = (dataset?.cases.length ?? 0) * models.length * repetitions;
+  const ordered = configurations(orderModels(models, baseline), efforts).map(configurationLabel);
+  const runs = (dataset?.cases.length ?? 0) * ordered.length * repetitions;
   const options = (datasets.data?.data ?? []).map((item) => ({
     value: item.id,
     label: `${item.name} (${item.cases} ${item.cases === 1 ? 'case' : 'cases'}, ${formatDate(item.createdAt)})`,
@@ -357,7 +366,7 @@ function ExperimentForm() {
         <Form.Item
           label="Models"
           name="models"
-          extra="Write each name as your host knows it and press Enter."
+          extra="Enter original to use the configured Devic model, or a model ID. Press Enter after each."
           rules={[
             {
               required: true,
@@ -378,12 +387,24 @@ function ExperimentForm() {
             open={false}
             suffixIcon={null}
             tokenSeparators={[',']}
-            placeholder="example-large"
+            placeholder="original"
+          />
+        </Form.Item>
+        <Form.Item
+          label="Reasoning effort"
+          name="reasoningEfforts"
+          extra="Each model runs at every selected level, in order. Include Agent default to compare against the original setting. Choose levels supported by all selected models."
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder="Agent default"
+            options={effortLevels.map((value) => ({ value, label: effortName(value) }))}
           />
         </Form.Item>
         {models.length > 1 && (
           <Form.Item
-            label="Baseline"
+            label="Baseline model"
             name="baseline"
             extra="The other models are compared with this one."
           >
@@ -393,6 +414,12 @@ function ExperimentForm() {
               options={models.map((value) => ({ value, label: value }))}
             />
           </Form.Item>
+        )}
+        {ordered.length > 1 && (
+          <Typography.Paragraph>
+            Baseline <Typography.Text strong>{ordered[0]}</Typography.Text>
+            {' · '}{ordered.length} configurations per case
+          </Typography.Paragraph>
         )}
         <Form.Item
           label="Repetitions of each case"

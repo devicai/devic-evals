@@ -1,3 +1,4 @@
+import { configurationLabel, configurations } from '../lib/configurations';
 import { Button, Space, Table, Tag } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
@@ -79,10 +80,10 @@ function ExperimentsPage() {
                 title: 'Models',
                 render: (_, item) => (
                   <Space size={4} wrap>
-                    {item.models.map((model, index) => (
+                    {configurations(item.models, item.reasoningEfforts).map(configurationLabel).map((model, index) => (
                       <span key={model}>
                         <Tag>{model}</Tag>
-                        {index === 0 && item.models.length > 1 && <BaselineTag />}
+                        {index === 0 && (item.models.length > 1 || (item.reasoningEfforts?.length ?? 0) > 1) && <BaselineTag />}
                       </span>
                     ))}
                   </Space>

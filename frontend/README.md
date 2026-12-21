@@ -37,6 +37,20 @@ available but may not have been used. **Not recorded** means the snapshot
 lacks that field. Use **Copy and edit** to freeze a new version with recovered
 context. Existing experiments keep their original dataset.
 
+## Inspect agent setup
+
+Open **Agent setup** in the experiment to choose a run, or in a run to inspect
+its first inference. The snapshot shows base, requested and execution settings,
+system prompt and initial tools. Smart Tools search is scoped to the run.
+**Supervisor setup** retains instructions and schemas. Older hosts may only
+report visible names or model identity.
+
+When creating an experiment, use **Reasoning effort** to select levels in order.
+The first level of the baseline model is the reference. Include **Agent default**
+to compare a change with the current configuration. Check provider support first.
+To populate a synthetic example, set the API key as in the main README and run
+`node examples/reasoning-effort.mjs` from the repository root.
+
 ## Read the results
 
 The **Summary** of an experiment starts with the outcome of its runs. A run passes

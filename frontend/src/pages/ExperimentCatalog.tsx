@@ -87,6 +87,7 @@ export function ExperimentCatalog({
           {(data) => (
             <Table<CatalogTool>
               rowKey="name"
+              scroll={{ x: 540 }}
               dataSource={data.tools}
               size="small"
               pagination={{
