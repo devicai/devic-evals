@@ -7,6 +7,7 @@ import { formatCost, formatDuration, formatPercent } from '../../lib/format';
 import { savings } from '../../lib/evaluation';
 import { experimentResult } from '../../lib/visual';
 import { PairDetail, RunLink } from './PairDetail';
+import { ResponseComparison } from './ResponseComparison';
 import './comparison.css';
 
 const { Text } = Typography;
@@ -89,6 +90,14 @@ function Pairs({ experiment, pairs }: { experiment: Experiment; pairs: Pair[] })
   const shown = include ? pairs : active;
   const repeated = pairs.some((p) => p.baseline.run.repetition > 1);
   const matching = shown.filter((p) => selected === 'all' || p.change === selected);
+  const compared = matching.findIndex((p) => p.candidate.run.id === params.get('compare'));
+  function select(index: number) {
+    const next = new URLSearchParams(params);
+    if (index < 0) next.delete('compare');
+    else next.set('compare', matching[index].candidate.run.id);
+    setPage(Math.floor((index < 0 ? compared : index) / pageSize) + 1);
+    setParams(next, { replace: true });
+  }
   const currentPage = Math.min(page, Math.max(1, Math.ceil(matching.length / pageSize)));
   const start = (currentPage - 1) * pageSize;
   function update(key: string, value?: string) {
@@ -134,8 +143,9 @@ function Pairs({ experiment, pairs }: { experiment: Experiment; pairs: Pair[] })
         <span>Candidate</span>
         <span>Outcome</span>
         <span>Cost change</span>
+        <span />
       </div>
-      {matching.slice(start, start + pageSize).map((pair) => {
+      {matching.slice(start, start + pageSize).map((pair, index) => {
         const { baseline: a, candidate: b, change } = pair;
         const diff = a.total && b.total ? b.total.costUsd - a.total.costUsd : null;
         const name = a.run.caseId + (repeated ? ' #' + a.run.repetition : '');
@@ -178,11 +188,30 @@ function Pairs({ experiment, pairs }: { experiment: Experiment; pairs: Pair[] })
                   ? '—'
                   : (diff === 0 ? '' : diff > 0 ? '+' : '−') + formatCost(Math.abs(diff))}
               </span>
+              <Button
+                type="link"
+                size="small"
+                aria-label={'Compare responses for ' + name}
+                onClick={(event) => {
+                  event.preventDefault();
+                  select(start + index);
+                }}
+              >
+                Compare
+              </Button>
             </summary>
             <PairDetail id={experiment.id} pair={pair} />
           </details>
         );
       })}
+      {compared >= 0 && (
+        <ResponseComparison
+          experiment={experiment}
+          pairs={matching}
+          index={compared}
+          select={select}
+        />
+      )}
       {!matching.length && <Text type="secondary">No matching pairs</Text>}
       <div className="comparison-line" style={{ marginTop: 10, flexWrap: 'wrap' }}>
         <Text type="secondary">
