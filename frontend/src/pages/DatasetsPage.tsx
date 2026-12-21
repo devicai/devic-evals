@@ -1,7 +1,13 @@
+import {
+  ArchiveAction,
+  ProjectCell,
+  useListFilters,
+  useProjects,
+} from '../components/evaluation/Organization';
 import { Button, Table } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { listDatasets, type DatasetSummary } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { PageHeader } from '../components/PageHeader';
@@ -14,10 +20,11 @@ const PAGE_SIZE = 20;
 function DatasetsPage() {
   const { canWrite } = useSession();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
-  const resource = useResource(`datasets:${page}`, (signal) =>
-    listDatasets(PAGE_SIZE, (page - 1) * PAGE_SIZE, signal),
+  const filters = useListFilters();
+  const { page, archived, projectId } = filters;
+  const projects = useProjects(true);
+  const resource = useResource(`datasets:${page}:${archived}:${projectId ?? ''}`, (signal) =>
+    listDatasets(PAGE_SIZE, (page - 1) * PAGE_SIZE, signal, archived, projectId),
   );
 
   return (
@@ -31,13 +38,14 @@ function DatasetsPage() {
             <Button
               type="primary"
               icon={<FontAwesomeIcon icon={faPlus} />}
-              onClick={() => navigate('/datasets/new')}
+              onClick={() => navigate('/datasets/new' + filters.projectQuery)}
             >
               New dataset
             </Button>
           )
         }
       />
+      {filters.controls(projects.data ?? [])}
       <ResourceState resource={resource}>
         {({ data, pagination }) => (
           <Table<DatasetSummary>
@@ -52,18 +60,26 @@ function DatasetsPage() {
               total: pagination.total,
               showSizeChanger: false,
               hideOnSinglePage: page === 1,
-              onChange: (next) => setParams(next > 1 ? { page: `${next}` } : {}),
+              onChange: filters.changePage,
             }}
             columns={[
               {
                 title: 'Name',
                 render: (_, item) => (
-                  <Link
-                    className="link"
-                    to={`/datasets/${encodeURIComponent(item.id)}`}
-                  >
+                  <Link className="link" to={`/datasets/${encodeURIComponent(item.id)}`}>
                     {item.name}
                   </Link>
+                ),
+              },
+              {
+                title: 'Project',
+                render: (_, item) => (
+                  <ProjectCell
+                    kind="datasets"
+                    item={item}
+                    projects={projects.data ?? []}
+                    reload={resource.reload}
+                  />
                 ),
               },
               { title: 'Cases', render: (_, item) => formatNumber(item.cases) },
@@ -74,6 +90,12 @@ function DatasetsPage() {
               {
                 title: 'Created',
                 render: (_, item) => formatDate(item.createdAt),
+              },
+              {
+                title: 'Actions',
+                render: (_, item) => (
+                  <ArchiveAction kind="datasets" item={item} reload={resource.reload} />
+                ),
               },
             ]}
           />

@@ -1,15 +1,10 @@
+import { ProjectSelect, useProjects } from '../components/evaluation/Organization';
 import { useMemo, useState } from 'react';
 import { App, Button, Form, Input, Segmented, Space, Typography, Upload } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faFileArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { useNavigate, useSearchParams } from 'react-router';
-import {
-  createDataset,
-  getDataset,
-  type ApiError,
-  type Dataset,
-  type DatasetInput,
-} from '../api';
+import { createDataset, getDataset, type ApiError, type Dataset, type DatasetInput } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { DatasetFields, EMPTY_CASE } from '../components/forms/DatasetFields';
 import { AuthorOnly, SubmitError } from '../components/forms/shared';
@@ -40,9 +35,15 @@ const EXAMPLE: DatasetInput = {
       id: 'orders',
       systemPrompt: 'Look up the requested order before reporting a delivery date.',
       availableTools: [
-        { name: 'get_order', description: 'Read an order by ID', inputSchema: {
-          type: 'object', properties: { orderId: { type: 'string' } }, required: ['orderId'],
-        } },
+        {
+          name: 'get_order',
+          description: 'Read an order by ID',
+          inputSchema: {
+            type: 'object',
+            properties: { orderId: { type: 'string' } },
+            required: ['orderId'],
+          },
+        },
         { name: 'list_orders', description: 'List recent orders' },
       ],
       steps: [
@@ -67,18 +68,19 @@ function parse(text: string): { value?: DatasetInput; problems: string[] } {
   }
 }
 
-const countOf = (amount: number, noun: string) =>
-  `${amount} ${noun}${amount === 1 ? '' : 's'}`;
+const countOf = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? '' : 's'}`;
 
 function DatasetEditor({ source }: { source?: Dataset }) {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const [form] = Form.useForm<DatasetDraft>();
+  const projects = useProjects();
+  const [projectId, setProjectId] = useState(
+    useSearchParams()[0].get('projectId') ?? source?.projectId,
+  );
   const initial = useMemo(
     () =>
-      source
-        ? fromDataset({ ...source, name: `${source.name} (copy)`.slice(0, 256) })
-        : EMPTY,
+      source ? fromDataset({ ...source, name: `${source.name} (copy)`.slice(0, 256) }) : EMPTY,
     [source],
   );
   const [mode, setMode] = useState<'form' | 'json'>('form');
@@ -147,7 +149,7 @@ function DatasetEditor({ source }: { source?: Dataset }) {
     }
     setSaving(true);
     try {
-      const created = await createDataset(value);
+      const created = await createDataset({ ...value, projectId: projectId ?? value.projectId });
       message.success('Dataset created');
       navigate(`/datasets/${encodeURIComponent(created.id)}`);
     } catch (reason) {
@@ -167,6 +169,7 @@ function DatasetEditor({ source }: { source?: Dataset }) {
   return (
     <div style={{ maxWidth: 860 }}>
       <Space style={{ marginBottom: 16 }} wrap>
+        Project <ProjectSelect projects={projects.data} value={projectId} onChange={setProjectId} />
         <Segmented
           aria-label="How to write the dataset"
           value={mode}
@@ -184,9 +187,7 @@ function DatasetEditor({ source }: { source?: Dataset }) {
             return false;
           }}
         >
-          <Button icon={<FontAwesomeIcon icon={faFileArrowUp} />}>
-            Open JSON file
-          </Button>
+          <Button icon={<FontAwesomeIcon icon={faFileArrowUp} />}>Open JSON file</Button>
         </Upload>
       </Space>
 

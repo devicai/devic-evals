@@ -8,17 +8,20 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Schema } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import type { Project } from './projects';
 import { Dataset, Experiment, assert, conflict } from './domain';
 
 export type Scope = Record<string, string>;
 import type { Catalog, Draft } from './catalog';
-type Kind = 'datasets' | 'experiments' | 'drafts' | 'catalogs';
+type Kind = 'projects' | 'datasets' | 'experiments' | 'drafts' | 'catalogs';
 interface Entry {
   _id: string;
   kind: Kind;
   scope: string;
   revision: number;
   payload: string;
+  projectId?: string;
+  archivedAt?: string;
   created: string;
   internal: boolean;
   status: string;
@@ -31,6 +34,8 @@ export const EntrySchema = new Schema<Entry>(
     scope: String,
     revision: Number,
     payload: String,
+    projectId: String,
+    archivedAt: String,
     created: String,
     internal: Boolean,
     status: String,
@@ -39,6 +44,7 @@ export const EntrySchema = new Schema<Entry>(
   { versionKey: false },
 );
 EntrySchema.index({ kind: 1, scope: 1, created: -1, _id: -1 });
+EntrySchema.index({ kind: 1, scope: 1, projectId: 1, created: -1 });
 EntrySchema.index({ internal: 1, status: 1, retryAfter: 1 });
 export function key(scope: Scope) {
   return JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)));
@@ -48,7 +54,7 @@ export function launchId(scope: Scope, token: string) {
     .update(JSON.stringify([key(scope), token]))
     .digest('hex');
 }
-function contents(v: Dataset | Experiment | Draft) {
+function contents(v: Dataset | Experiment | Draft | Project) {
   const payload = JSON.stringify(v);
   if (Buffer.byteLength(payload) > 12 * 1024 * 1024)
     throw new PayloadTooLargeException('Snapshot exceeds 12 MiB. Split this experiment.');
@@ -59,15 +65,28 @@ function contents(v: Dataset | Experiment | Draft) {
       v.runs.some((run) => run.status === 'waiting' || run.status === 'grading'));
   return {
     payload,
+    ...('projectId' in v && v.projectId ? { projectId: v.projectId } : {}),
+    ...('archivedAt' in v && v.archivedAt ? { archivedAt: v.archivedAt } : {}),
     internal,
     status: 'status' in v ? v.status : 'frozen',
     retryAfter: 'retryAfter' in v ? (v.retryAfter ?? 0) : 0,
   };
 }
+export function checkPage(limit: number, offset: number, includeArchived: string) {
+  assert(includeArchived === 'false' || includeArchived === 'true', 'Invalid archive filter');
+  assert(
+    Number.isSafeInteger(limit) &&
+      limit > 0 &&
+      limit <= 100 &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0,
+    'Invalid pagination',
+  );
+}
 @Injectable()
 export class Store {
   constructor(@InjectModel('Entry') private readonly entries: Model<Entry>) {}
-  async create<T extends Dataset | Experiment | Draft>(
+  async create<T extends Dataset | Experiment | Draft | Project>(
     kind: Exclude<Kind, 'catalogs'>,
     s: Scope,
     value: T,
@@ -84,7 +103,8 @@ export class Store {
       });
       return value;
     } catch (error) {
-      if ((error as { code?: number }).code !== 11000 || kind === 'datasets') throw error;
+      if ((error as { code?: number }).code !== 11000 || kind === 'datasets' || kind === 'projects')
+        throw error;
       if (kind === 'drafts') {
         const current = await this.owner(s, value.id);
         const input = value as Draft;
@@ -142,16 +162,34 @@ export class Store {
     conflict(current.launchHash === e.launchHash, 'Draft already launched with a different plan');
     return current;
   }
-  async list(kind: 'datasets' | 'experiments', s: Scope, limit = 20, offset = 0) {
+  async list(
+    kind: 'projects' | 'datasets' | 'experiments',
+    s: Scope,
+    limit = 20,
+    offset = 0,
+    includeArchived = 'false',
+    projectId?: string,
+  ) {
+    checkPage(limit, offset, includeArchived);
     assert(
-      Number.isSafeInteger(limit) &&
-        limit > 0 &&
-        limit <= 100 &&
-        Number.isSafeInteger(offset) &&
-        offset >= 0,
-      'Invalid pagination',
+      projectId === undefined || (typeof projectId === 'string' && !!projectId.trim()),
+      'Invalid project filter',
     );
-    const filter = { kind, scope: key(s) };
+    const hidden =
+      kind !== 'projects' && includeArchived !== 'true'
+        ? await this.entries.distinct('_id', {
+            kind: 'projects',
+            scope: key(s),
+            archivedAt: { $exists: true },
+          })
+        : [];
+    const filter = {
+      kind,
+      scope: key(s),
+      ...(includeArchived === 'true' ? {} : { archivedAt: { $exists: false } }),
+      ...(projectId ? { projectId } : {}),
+      ...(hidden.length ? { $and: [{ projectId: { $nin: hidden } }] } : {}),
+    };
     const total = await this.entries.countDocuments(filter);
     const data = [];
     for await (const entry of this.entries
@@ -162,7 +200,13 @@ export class Store {
       .lean()
       .cursor()) {
       const x = JSON.parse(entry.payload);
+      if (kind === 'projects') {
+        data.push(x as Project);
+        continue;
+      }
       data.push({
+        ...(x.archivedAt ? { archivedAt: x.archivedAt } : {}),
+        ...(x.projectId ? { projectId: x.projectId } : {}),
         id: x.id,
         name: x.name,
         createdAt: x.createdAt,
@@ -193,27 +237,54 @@ export class Store {
     }
     return e;
   }
+  async getProject(s: Scope, id: string): Promise<Project> {
+    return JSON.parse((await this.find('projects', s, id)).payload);
+  }
+  async edit<K extends 'projects' | 'datasets' | 'experiments', T>(
+    kind: K,
+    s: Scope,
+    id: string,
+    apply: (item: { projects: Project; datasets: Dataset; experiments: Experiment }[K]) => T,
+  ): Promise<T> {
+    for (let i = 0; i < 8; i++) {
+      const entry = await this.find(kind, s, id);
+      const item = JSON.parse(entry.payload);
+      if (kind === 'experiments') await this.hydrate(s, item);
+      const result = apply(item);
+      const next = contents(item);
+      if (next.payload === entry.payload) return result;
+      const updated = await this.entries.updateOne(
+        { _id: id, scope: entry.scope, kind, revision: entry.revision },
+        {
+          $set: next,
+          $inc: { revision: 1 },
+          $unset: {
+            ...(!item.archivedAt ? { archivedAt: 1 } : {}),
+            ...(!item.projectId ? { projectId: 1 } : {}),
+          },
+        },
+      );
+      if (updated.modifiedCount === 1) return result;
+    }
+    throw new ConflictException('Concurrent changes. Retry with the same identity.');
+  }
   async getDataset(s: Scope, id: string): Promise<Dataset> {
     return JSON.parse((await this.find('datasets', s, id)).payload);
+  }
+  async launched(s: Scope, id: string, hash: string) {
+    const row = await this.entries.findOne({ _id: id, scope: key(s), kind: 'experiments' }).lean();
+    if (!row) return;
+    const existing: Experiment = JSON.parse(row.payload);
+    if (!existing.launchHash) return;
+    conflict(existing.launchHash === hash, 'Idempotency key already used with a different plan');
+    return this.hydrate(s, existing);
   }
   async getExperiment(s: Scope, id: string): Promise<Experiment> {
     return this.hydrate<Experiment>(s, JSON.parse((await this.find('experiments', s, id)).payload));
   }
   // Retry pure mutations only. Never invoke providers or connectors in a retryable callback.
   async change<T>(s: Scope, id: string, apply: (e: Experiment) => T): Promise<T> {
-    for (let i = 0; i < 8; i++) {
-      const entry = await this.find('experiments', s, id);
-      const e = await this.hydrate<Experiment>(s, JSON.parse(entry.payload));
-      const result = apply(e);
-      const next = contents(e);
-      if (next.payload === entry.payload) return result;
-      const updated = await this.entries.updateOne(
-        { _id: id, scope: entry.scope, revision: entry.revision },
-        { $set: next, $inc: { revision: 1 } },
-      );
-      if (updated.modifiedCount === 1) return result;
-    }
-    throw new ConflictException('Concurrent changes. Retry with the same identity.');
+    return this.edit('experiments', s, id, apply);
   }
   async *work() {
     const query = this.entries

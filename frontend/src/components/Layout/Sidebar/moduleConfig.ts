@@ -1,5 +1,11 @@
 import { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faDatabase, faFlask, faPlug, faVials } from '@fortawesome/free-solid-svg-icons';
+import {
+  faFolderOpen,
+  faDatabase,
+  faFlask,
+  faPlug,
+  faVials,
+} from '@fortawesome/free-solid-svg-icons';
 
 /**
  * Module configuration.
@@ -42,6 +48,7 @@ export const MODULE_CONFIG: ModuleConfig = {
   icon: faFlask,
   basePath: '/experiments',
   sections: [
+    { key: 'projects', label: 'Projects', icon: faFolderOpen, path: '/projects' },
     {
       key: 'experiments',
       label: 'Experiments',

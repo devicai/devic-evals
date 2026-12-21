@@ -1,8 +1,14 @@
+import {
+  ArchiveAction,
+  ProjectCell,
+  useListFilters,
+  useProjects,
+} from '../components/evaluation/Organization';
 import { configurationLabel, configurations } from '../lib/configurations';
 import { Button, Space, Table, Tag } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { listExperiments, type ExperimentSummary } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { BaselineTag, StatusTag } from '../components/evaluation/Tags';
@@ -16,14 +22,13 @@ const PAGE_SIZE = 20;
 function ExperimentsPage() {
   const { canWrite } = useSession();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+  const filters = useListFilters();
+  const { page, archived, projectId } = filters;
+  const projects = useProjects(true);
   const resource = useResource(
-    `experiments:${page}`,
-    (signal) => listExperiments(PAGE_SIZE, (page - 1) * PAGE_SIZE, signal),
-    ({ data }) =>
-      data.some(({ status }) => status === 'running' || status === 'grading') &&
-      10_000,
+    `experiments:${page}:${archived}:${projectId ?? ''}`,
+    (signal) => listExperiments(PAGE_SIZE, (page - 1) * PAGE_SIZE, signal, archived, projectId),
+    ({ data }) => data.some(({ status }) => status === 'running' || status === 'grading') && 10_000,
   );
 
   return (
@@ -37,13 +42,14 @@ function ExperimentsPage() {
             <Button
               type="primary"
               icon={<FontAwesomeIcon icon={faPlus} />}
-              onClick={() => navigate('/experiments/new')}
+              onClick={() => navigate('/experiments/new' + filters.projectQuery)}
             >
               New experiment
             </Button>
           )
         }
       />
+      {filters.controls(projects.data ?? [])}
       <ResourceState resource={resource}>
         {({ data, pagination }) => (
           <Table<ExperimentSummary>
@@ -58,18 +64,26 @@ function ExperimentsPage() {
               total: pagination.total,
               showSizeChanger: false,
               hideOnSinglePage: page === 1,
-              onChange: (next) => setParams(next > 1 ? { page: `${next}` } : {}),
+              onChange: filters.changePage,
             }}
             columns={[
               {
                 title: 'Name',
                 render: (_, item) => (
-                  <Link
-                    className="link"
-                    to={`/experiments/${encodeURIComponent(item.id)}`}
-                  >
+                  <Link className="link" to={`/experiments/${encodeURIComponent(item.id)}`}>
                     {item.name}
                   </Link>
+                ),
+              },
+              {
+                title: 'Project',
+                render: (_, item) => (
+                  <ProjectCell
+                    kind="experiments"
+                    item={item}
+                    projects={projects.data ?? []}
+                    reload={resource.reload}
+                  />
                 ),
               },
               {
@@ -80,23 +94,32 @@ function ExperimentsPage() {
                 title: 'Models',
                 render: (_, item) => (
                   <Space size={4} wrap>
-                    {configurations(item.models, item.reasoningEfforts).map(configurationLabel).map((model, index) => (
-                      <span key={model}>
-                        <Tag>{model}</Tag>
-                        {index === 0 && (item.models.length > 1 || (item.reasoningEfforts?.length ?? 0) > 1) && <BaselineTag />}
-                      </span>
-                    ))}
+                    {configurations(item.models, item.reasoningEfforts)
+                      .map(configurationLabel)
+                      .map((model, index) => (
+                        <span key={model}>
+                          <Tag>{model}</Tag>
+                          {index === 0 &&
+                            (item.models.length > 1 ||
+                              (item.reasoningEfforts?.length ?? 0) > 1) && <BaselineTag />}
+                        </span>
+                      ))}
                   </Space>
                 ),
               },
               {
                 title: 'Supervisor',
-                render: (_, item) =>
-                  item.mode === 'internal' ? 'Internal' : 'External',
+                render: (_, item) => (item.mode === 'internal' ? 'Internal' : 'External'),
               },
               {
                 title: 'Created',
                 render: (_, item) => formatDate(item.createdAt),
+              },
+              {
+                title: 'Actions',
+                render: (_, item) => (
+                  <ArchiveAction kind="experiments" item={item} reload={resource.reload} />
+                ),
               },
             ]}
           />

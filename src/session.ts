@@ -57,6 +57,8 @@ export function context(e: Experiment, d: Dataset, r: Run) {
       })),
     instructions: e.instructions ?? '',
     criteria: e.criteria,
+    goals: e.goals,
+    projectId: e.projectId,
     runSchema: e.runSchema,
     experimentSchema: e.experimentSchema,
   };

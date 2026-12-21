@@ -12,12 +12,19 @@ import {
   type BoundRun,
 } from './catalog';
 import { setupSchema } from './agent-setup';
-import { createHash } from 'node:crypto';
+import {
+  archiveSchema,
+  goalsSchema,
+  membershipSchema,
+  projectSchema,
+  goalReport,
+} from './projects';
+import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
 import { billing, externalResponse } from './billing';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Store, launchId } from './store';
+import { Store, launchId, checkPage } from './store';
 import { CONFIG } from './config/config.loader';
 import { ModuleConfig } from './config/config.types';
 import {
@@ -46,6 +53,12 @@ import {
 } from './session';
 
 export const permissions = {
+  projects: ['author', 'reader', 'supervisor'],
+  project: ['author', 'reader', 'supervisor'],
+  createProject: ['author'],
+  projectGoals: ['author'],
+  archive: ['author'],
+  membership: ['author'],
   draft: ['author'],
   queryCatalog: ['author', 'reader', 'supervisor'],
   hostCatalog: ['host'],
@@ -55,6 +68,7 @@ export const permissions = {
   launch: ['author'],
   experiments: ['author', 'reader', 'supervisor', 'host'],
   experiment: ['author', 'reader', 'supervisor'],
+  runs: ['author', 'reader', 'supervisor'],
   cancel: ['author'],
   retry: ['author'],
   input: ['host'],
@@ -147,12 +161,69 @@ export class Evaluations {
       searches: e.catalog!.mode === 'replay' ? replayPages(c, { d, e, r }) : [],
     };
   }
+  projects(a: Actor, limit = '20', offset = '0', includeArchived = 'false') {
+    return this.db.list('projects', a.scope, +limit, +offset, includeArchived);
+  }
+  project(a: Actor, id: string) {
+    return this.db.getProject(a.scope, id);
+  }
+  async createProject(a: Actor, body: unknown) {
+    return this.db.create('projects', a.scope, {
+      ...parse(projectSchema, body),
+      id: randomUUID(),
+      createdAt: now(),
+    });
+  }
+  async projectGoals(a: Actor, id: string, body: unknown) {
+    const goals = parse(goalsSchema, body);
+    return this.db.edit('projects', a.scope, id, (project) => {
+      project.goals = goals;
+      return project;
+    });
+  }
+  private async activeProject(a: Actor, id: string) {
+    const project = await this.project(a, id);
+    conflict(!project.archivedAt, 'Restore this project before using it');
+    return project;
+  }
+  async membership(a: Actor, body: unknown) {
+    const { kind, id, projectId } = parse(membershipSchema, body);
+    const project = projectId ? await this.activeProject(a, projectId) : undefined;
+    return this.db.edit(kind, a.scope, id, (item) => {
+      if ('runs' in item && project?.target) {
+        conflict(
+          !item.runs.some((run) => run.turns.length && !run.host),
+          'Cannot verify the target of an unbound run',
+        );
+        bindTarget(item, project.target);
+        item.requireHostTarget = true;
+      }
+      if (projectId) item.projectId = projectId;
+      else delete item.projectId;
+      return { id, projectId };
+    });
+  }
+  async archive(a: Actor, body: unknown) {
+    const { kind, id, experimentId, archived } = parse(archiveSchema, body);
+    const change = (item: { archivedAt?: string }) => {
+      if (archived) item.archivedAt ??= now();
+      else delete item.archivedAt;
+      return { id, archived, archivedAt: item.archivedAt };
+    };
+    if (kind === 'runs') {
+      assert(experimentId, 'Provide experimentId for a run');
+      return this.db.change(a.scope, experimentId, (e) => change(findRun(e, id)));
+    }
+    assert(experimentId === undefined, 'experimentId is only used for runs');
+    return this.db.edit(kind, a.scope, id, change);
+  }
   async createDataset(a: Actor, body: unknown) {
     const d = dataset(body);
+    if (d.projectId) await this.activeProject(a, d.projectId);
     return this.db.create('datasets', a.scope, d);
   }
-  datasets(a: Actor, limit = '20', offset = '0') {
-    return this.db.list('datasets', a.scope, +limit, +offset);
+  datasets(a: Actor, limit = '20', offset = '0', includeArchived = 'false', projectId?: string) {
+    return this.db.list('datasets', a.scope, +limit, +offset, includeArchived, projectId);
   }
   dataset(a: Actor, id: string) {
     return this.db.getDataset(a.scope, id);
@@ -166,8 +237,38 @@ export class Evaluations {
     );
     const d = await this.db.getDataset(a.scope, body.datasetId);
     const id = launchId(a.scope, token);
-    const { catalog, toolSubsets, draftId, ...plan } = body as Record<string, unknown>;
+    const launchHash = createHash('sha256')
+      .update(
+        JSON.stringify(body, (_key, v) =>
+          v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(
+                Object.keys(v)
+                  .sort()
+                  .map((k) => [k, v[k]]),
+              )
+            : v,
+        ),
+      )
+      .digest('hex');
+    // A retry must survive a change of folder, default goals or archive state.
+    const existing = await this.db.launched(a.scope, id, launchHash);
+    if (existing) return view(existing);
+    const {
+      catalog,
+      toolSubsets,
+      draftId,
+      projectId = d.projectId,
+      goals,
+      ...plan
+    } = body as Record<string, unknown>;
     const e = experiment(plan, d, id);
+    assert(projectId === undefined || string(projectId), 'Invalid project');
+    conflict(!d.archivedAt, 'Restore the dataset before starting new experiments');
+    conflict(!d.projectId || projectId === d.projectId, 'Dataset belongs to another project');
+    const project = projectId ? await this.activeProject(a, projectId) : undefined;
+    if (project) e.projectId = project.id;
+    if (goals !== undefined) e.goals = parse(goalsSchema, goals);
+    else if (project?.goals) e.goals = project.goals;
     if (draftId !== undefined || catalog !== undefined) {
       if (draftId !== undefined)
         assert(
@@ -183,20 +284,12 @@ export class Evaluations {
       e.catalog = source.catalog;
       e.catalogTarget = source.catalogTarget;
     }
+    if (project?.target) {
+      bindTarget(e, project.target);
+      e.requireHostTarget = true;
+    }
     if (toolSubsets !== undefined) setSubsets(e, toolSubsets);
-    e.launchHash = createHash('sha256')
-      .update(
-        JSON.stringify(body, (_key, v) =>
-          v && typeof v === 'object' && !Array.isArray(v)
-            ? Object.fromEntries(
-                Object.keys(v)
-                  .sort()
-                  .map((k) => [k, v[k]]),
-              )
-            : v,
-        ),
-      )
-      .digest('hex');
+    e.launchHash = launchHash;
     assert(
       e.mode === 'external' || this.cfg.supervisor?.enabled,
       'Internal supervisor is disabled',
@@ -207,12 +300,38 @@ export class Evaluations {
         : await this.db.create('experiments', a.scope, e),
     );
   }
-  experiments(a: Actor, limit = '20', offset = '0') {
-    return this.db.list('experiments', a.scope, +limit, +offset);
+  experiments(a: Actor, limit = '20', offset = '0', includeArchived = 'false', projectId?: string) {
+    return this.db.list('experiments', a.scope, +limit, +offset, includeArchived, projectId);
+  }
+  async runs(a: Actor, id: string, limit = '20', offset = '0', includeArchived = 'false') {
+    checkPage(+limit, +offset, includeArchived);
+    const e = await this.db.getExperiment(a.scope, id);
+    const visible = e.runs.filter((r) => includeArchived === 'true' || !r.archivedAt);
+    const data = visible
+      .slice(+offset, +offset + +limit)
+      .map(({ id, caseId, model, reasoningEffort, repetition, status, archivedAt }) => ({
+        id,
+        caseId,
+        model,
+        reasoningEffort,
+        repetition,
+        status,
+        archivedAt,
+      }));
+    return {
+      data,
+      pagination: {
+        total: visible.length,
+        offset: +offset,
+        limit: +limit,
+        hasMore: +offset + data.length < visible.length,
+      },
+    };
   }
   async experiment(a: Actor, id: string) {
     const e = await this.db.getExperiment(a.scope, id);
-    return { ...view(e), billing: billing(e) };
+    const usage = billing(e);
+    return { ...view(e), billing: usage, ...goalReport(e, usage.combined.costUsd) };
   }
   cancel(a: Actor, id: string) {
     return this.db.change(a.scope, id, (e) => {
@@ -262,7 +381,7 @@ export class Evaluations {
       active(e);
       const r = findRun(e, run);
       conflict(!r.host && !r.turns.length && r.status === 'ready', 'Run already started');
-      if (e.catalog) bindTarget(e, { kind, target });
+      if (e.catalog || e.catalogTarget) bindTarget(e, { kind, target });
       if (setup && r.toolSubset && e.catalogSnapshot) {
         const catalogNames = new Set(e.catalogSnapshot.tools.map((tool) => tool.name));
         const allowed = new Set(r.toolSubset);
@@ -299,6 +418,8 @@ export class Evaluations {
   async submit(a: Actor, id: string, run: string, body: unknown, key?: string) {
     return this.db.change(a.scope, id, (e) => {
       const r = findRun(e, run);
+      if (e.requireHostTarget)
+        conflict(!!r.host, 'Start with the configured project target before submitting turns');
       if (r.reasoningEffort && r.reasoningEffort !== 'inherit')
         conflict(
           !!r.host?.setupId,
@@ -386,7 +507,15 @@ export class Evaluations {
   async results(a: Actor, id: string) {
     const e = await this.db.getExperiment(a.scope, id);
     const { status, results, balance } = e;
-    return { status, results, balance, billing: billing(e) };
+    const usage = billing(e);
+    return {
+      status,
+      results,
+      balance,
+      billing: usage,
+      goals: e.goals,
+      ...goalReport(e, usage.combined.costUsd),
+    };
   }
   revise(a: Actor, id: string, scope: string, body: unknown) {
     return this.db.change(a.scope, id, (e) => {

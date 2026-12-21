@@ -422,7 +422,18 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
   await api(resource, { name: 'Other' }, b, 404, 'PATCH');
   await api(resource, undefined, b, 404, 'DELETE');
   const catalog = await api(path + '/available-tools');
-  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(22);
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(29);
+  expect(catalog.map((tool: { name: string }) => tool.name)).toEqual(
+    expect.arrayContaining([
+      'list_runs',
+      'list_projects',
+      'get_project',
+      'create_project',
+      'set_project_goals',
+      'set_project',
+      'set_archived',
+    ]),
+  );
   expect(catalog).toContainEqual(
     expect.objectContaining({
       name: 'get_experiment',
@@ -486,7 +497,12 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
 test('MCP supervisor and REST host share the same run state, evidence and results', async () => {
   const client = await mcp({ 'x-api-key': key, 'x-client-uid': 'a' });
   try {
+    const { id: projectId } = await invoke(client, 'create_project', { name: 'MCP project' });
+    const goals = { minPassRate: 100, maxTotalCostUsd: 0.1 };
+    await invoke(client, 'set_project_goals', { projectId, goals });
+    expect((await invoke(client, 'get_project', { projectId })).goals).toEqual(goals);
     const d = await invoke(client, 'create_dataset', data);
+    await invoke(client, 'set_project', { kind: 'datasets', id: d.id, projectId });
     const e = await invoke(client, 'create_experiment', {
       ...plan,
       mode: 'external',
@@ -508,6 +524,7 @@ test('MCP supervisor and REST host share the same run state, evidence and result
     const event = await invoke(client, 'next_event', args);
     const scoped = await invoke(client, 'get_run_context', { ...args, runId });
     expect(scoped.referenceContexts).toEqual([historical]);
+    expect(scoped.goals).toEqual(goals);
     await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'b' }, 404);
     const evidence = await invoke(client, 'search_evidence', { ...args, runId, referenceId: 'a' });
     const response = {
@@ -533,7 +550,22 @@ test('MCP supervisor and REST host share the same run state, evidence and result
         response: kind === 'turn' ? decision : result,
       });
     }
-    expect((await invoke(client, 'get_results', { experimentId })).balance.approved).toBe(true);
+    const results = await invoke(client, 'get_results', { experimentId });
+    expect(results.balance.approved).toBe(true);
+    expect(results.goalReport).toMatchObject({
+      status: 'unknown',
+      checks: expect.arrayContaining([
+        { metric: 'minPassRate', target: 100, op: '>=', actual: 100, passed: true },
+      ]),
+    });
+    await invoke(client, 'set_archived', { kind: 'runs', id: runId, experimentId, archived: true });
+    expect((await invoke(client, 'list_runs', { experimentId })).data).toEqual([]);
+    expect(
+      (await invoke(client, 'list_runs', { experimentId, includeArchived: true })).data[0].id,
+    ).toBe(runId);
+    expect((await invoke(client, 'get_results', { experimentId })).goalReport).toEqual(
+      results.goalReport,
+    );
     await invoke(client, 'release_lease', args);
   } finally {
     await client.close();
@@ -633,6 +665,99 @@ test('requires a confirmed effort and exposes only the reserved setup in run con
   );
   await api(path, undefined, { 'x-client-uid': 'b' }, 404);
   await api(path + '/cancel', {}, {}, 200);
+});
+
+test('project target, goal snapshots, tenant and independent archived visibility', async () => {
+  const other = { 'x-client-uid': 'b' };
+  const goals = {
+    maxTotalCostUsd: 1,
+    minPassRate: 95,
+    maxMeanMessageLatencyMs: 250,
+    maxMeanRunDurationMs: 3000,
+    maxMeanTokensPerRun: 300,
+  };
+  const project = await api('/projects', {
+    name: 'Contact search',
+    target: { kind: 'agent', target: 'qa' },
+    goals,
+  });
+  const projectId = project.id;
+  const route = '/projects/' + projectId;
+  await api(route, undefined, other, 404);
+  await api('/projects', { name: 'bad', goals: { minPassRate: 101 } }, {}, 400);
+  const d = await api('/datasets', { ...data, projectId });
+  await api('/datasets', { ...data, projectId }, other, 404);
+  const request = { ...plan, datasetId: d.id };
+  const launch = async (extra = {}, status = 201) =>
+    api('/experiments', { ...request, ...extra }, { 'idempotency-key': randomUUID() }, status);
+  const key = { 'idempotency-key': randomUUID() };
+  const experiment = await api('/experiments', request, key);
+  const id = experiment.id;
+  const run = experiment.runs[0].id;
+  expect(experiment).toMatchObject({ projectId, goals });
+  await api(route + '/goals', { minPassRate: 80 }, {}, 200, 'PUT');
+  expect((await api('/experiments/' + id)).goals).toEqual(goals);
+  expect((await launch()).goals).toEqual({ minPassRate: 80 });
+  expect((await launch({ goals: { maxTotalCostUsd: 0 } })).goals).toEqual({ maxTotalCostUsd: 0 });
+  await launch({ goals: { maxMeanRunDurationMs: -1 } }, 400);
+  await launch({ projectId: 'elsewhere' }, 409);
+  await api(
+    '/experiments/' + id + '/runs/' + run + '/start',
+    {
+      executionId: randomUUID(),
+      kind: 'agent',
+      target: 'wrong',
+      provider: 'local',
+      model: 'baseline',
+    },
+    { 'x-evals-host': randomUUID() },
+    409,
+  );
+  const toggle = (kind: string, id: string, archived = true) =>
+    api(
+      '/archive',
+      { kind, id, archived, ...(kind === 'runs' ? { experimentId: experiment.id } : {}) },
+      {},
+      200,
+    );
+  const count = async (kind: string, all = false) =>
+    (await api('/' + kind + '?projectId=' + projectId + '&includeArchived=' + all + '&limit=1'))
+      .pagination.total;
+  expect(await count('experiments')).toBe(3);
+  const runsPath = '/experiments/' + id + '/runs';
+  await api(runsPath + '/' + run + '/turns', text, {}, 409);
+  expect((await api(runsPath)).pagination.total).toBe(experiment.runs.length);
+  await toggle('runs', run);
+  expect((await api(runsPath)).pagination.total).toBe(experiment.runs.length - 1);
+  expect((await api(runsPath + '?includeArchived=true')).data[0]).toMatchObject({
+    id: run,
+    archivedAt: expect.any(String),
+  });
+  expect((await api('/experiments/' + id)).runs[0].archivedAt).toBeDefined();
+  await toggle('runs', run, false);
+  await toggle('datasets', d.id);
+  await launch({}, 409);
+  await toggle('experiments', id);
+  expect(await count('experiments')).toBe(2);
+  await api('/archive', { kind: 'projects', id: projectId, archived: true }, other, 404);
+  await toggle('projects', projectId);
+  expect(await count('experiments')).toBe(0);
+  expect(await api('/experiments', request, key)).toMatchObject({ id, goals });
+  await api('/experiments', { ...request, goals: {} }, key, 409);
+  expect(await count('experiments', true)).toBe(3);
+  expect((await api(route)).archivedAt).toBeDefined();
+  expect((await api('/projects')).data.some((x: { id: string }) => x.id === projectId)).toBe(false);
+  await toggle('projects', projectId, false);
+  expect(await count('datasets')).toBe(0);
+  await toggle('datasets', d.id, false);
+  await toggle('experiments', id, false);
+  expect(await count('experiments')).toBe(3);
+  expect(await count('datasets')).toBe(1);
+  await api('/membership', { kind: 'datasets', id: d.id, projectId: null }, {}, 200);
+  expect(await count('datasets')).toBe(0);
+  await api('/membership', { kind: 'datasets', id: d.id, projectId }, {}, 200);
+  expect(await count('datasets')).toBe(1);
+  await api('/experiments?includeArchived=maybe', undefined, {}, 400);
 });
 
 test('one runtime owns the run and its declared final tool receives a real supervisor response', async () => {

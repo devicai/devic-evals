@@ -1,4 +1,5 @@
 import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
+import { projectSchema, goalsSchema, archiveSchema, membershipSchema } from '../projects';
 import { effort } from '../agent-setup';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -11,6 +12,7 @@ const experiment = { experimentId: id };
 const run = { ...experiment, runId: id };
 const reserved = { ...experiment, leaseId: id };
 const page = {
+  includeArchived: z.boolean().optional(),
   limit: z.number().int().positive().max(100).optional(),
   offset: z.number().int().nonnegative().optional(),
 };
@@ -74,6 +76,60 @@ function tool<T extends z.ZodRawShape>(
 
 export const tools = [
   tool(
+    'projects',
+    'list_projects',
+    'List projects in this workspace. Archived projects are hidden by default.',
+    false,
+    page,
+    (s, a, p) =>
+      s.projects(
+        a,
+        String(p.limit ?? 20),
+        String(p.offset ?? 0),
+        String(p.includeArchived ?? false),
+      ),
+  ),
+  tool(
+    'project',
+    'get_project',
+    'Read a project, its target and default goals.',
+    false,
+    { projectId: id },
+    (s, a, p) => s.project(a, p.projectId),
+  ),
+  tool(
+    'createProject',
+    'create_project',
+    'Create a project with an optional agent target and default experiment goals.',
+    true,
+    projectSchema.shape,
+    (s, a, p) => s.createProject(a, p),
+  ),
+  tool(
+    'projectGoals',
+    'set_project_goals',
+    'Replace project goals for future experiments.',
+    true,
+    { projectId: id, goals: goalsSchema },
+    (s, a, p) => s.projectGoals(a, p.projectId, p.goals),
+  ),
+  tool(
+    'archive',
+    'set_archived',
+    'Archive or restore a project, dataset, experiment or run. Runs need experimentId. Execution and metrics are unchanged.',
+    true,
+    archiveSchema.shape,
+    (s, a, p) => s.archive(a, p),
+  ),
+  tool(
+    'membership',
+    'set_project',
+    'Organize a dataset or experiment. Pass a null projectId to ungroup it.',
+    true,
+    membershipSchema.shape,
+    (s, a, p) => s.membership(a, p),
+  ),
+  tool(
     'draft',
     'draft_experiment',
     'Prepare an experiment with its own catalog before finalizing the dataset. Reuse its ID and idempotency key at launch.',
@@ -94,8 +150,15 @@ export const tools = [
     'list_datasets',
     'List immutable datasets in this workspace.',
     false,
-    page,
-    (s, a, p) => s.datasets(a, String(p.limit ?? 20), String(p.offset ?? 0)),
+    { ...page, projectId: id.optional() },
+    (s, a, p) =>
+      s.datasets(
+        a,
+        String(p.limit ?? 20),
+        String(p.offset ?? 0),
+        String(p.includeArchived ?? false),
+        p.projectId,
+      ),
   ),
   tool(
     'dataset',
@@ -112,6 +175,7 @@ export const tools = [
     true,
     {
       name: id,
+      projectId: id.optional(),
       cases: z.array(
         z.strictObject({ id, input: z.unknown(), plan: z.unknown(), referenceIds: z.array(id) }),
       ),
@@ -146,13 +210,35 @@ export const tools = [
     'list_experiments',
     'List experiments and their current status.',
     false,
-    page,
-    (s, a, p) => s.experiments(a, String(p.limit ?? 20), String(p.offset ?? 0)),
+    { ...page, projectId: id.optional() },
+    (s, a, p) =>
+      s.experiments(
+        a,
+        String(p.limit ?? 20),
+        String(p.offset ?? 0),
+        String(p.includeArchived ?? false),
+        p.projectId,
+      ),
+  ),
+  tool(
+    'runs',
+    'list_runs',
+    'List run summaries within an experiment. Archived runs are hidden by default.',
+    false,
+    { ...experiment, ...page },
+    (s, a, p) =>
+      s.runs(
+        a,
+        p.experimentId,
+        String(p.limit ?? 20),
+        String(p.offset ?? 0),
+        String(p.includeArchived ?? false),
+      ),
   ),
   tool(
     'experiment',
     'get_experiment',
-    'Read the run manifest, decisions, state, billing and revisions.',
+    'Read the complete run manifest including archived runs, decisions, billing, goals, goalReport and revisions.',
     false,
     experiment,
     (s, a, p) => s.experiment(a, p.experimentId),
@@ -166,6 +252,8 @@ export const tools = [
       idempotencyKey: id,
       name: id,
       datasetId: id,
+      projectId: id.optional(),
+      goals: goalsSchema.optional(),
       catalog: catalogPlan.optional(),
       draftId: id.optional(),
       toolSubsets: subsetSchema.optional(),

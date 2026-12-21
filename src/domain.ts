@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { control, parse, type Target, type Catalog, type Binding, type Control } from './catalog';
 import Ajv, { ValidateFunction } from 'ajv/dist/2020';
+import type { Goals } from './projects';
 import { effort, type AgentSetup } from './agent-setup';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -24,6 +25,8 @@ export interface Reference {
   steps: Step[];
 }
 export interface Dataset {
+  projectId?: string;
+  archivedAt?: string;
   id: string;
   name: string;
   createdAt: string;
@@ -59,6 +62,7 @@ export interface Decision {
   patch?: Json;
 }
 export interface Run {
+  archivedAt?: string;
   reasoningEffort?: string;
   toolSubset?: string[];
   catalogResolved?: boolean;
@@ -117,6 +121,10 @@ export interface Plan {
   instructions?: string;
 }
 export interface Experiment extends Plan {
+  projectId?: string;
+  archivedAt?: string;
+  goals?: Goals;
+  requireHostTarget?: boolean;
   agentSetups?: Record<string, AgentSetup>;
   catalogSnapshot?: Catalog;
   catalogTarget?: Target;
@@ -169,7 +177,8 @@ function finite(x: unknown): x is number {
   return typeof x === 'number' && Number.isFinite(x);
 }
 export function dataset(d: unknown): Dataset {
-  fields(d, 'name cases references');
+  fields(d, 'name cases references projectId');
+  assert(d.projectId === undefined || string(d.projectId), 'Invalid project');
   assert(
     string(d.name) && Array.isArray(d.cases) && d.cases.length > 0 && Array.isArray(d.references),
     'Invalid dataset',

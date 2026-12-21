@@ -69,13 +69,15 @@ This key works only on MCP, applies the profile even on the base URL and rejects
 
 | Role | Tools |
 |---|---|
-| Author | `draft_experiment`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
+| Author | `create_project`, `set_project_goals`, `set_project`, `set_archived`, `draft_experiment`, `create_dataset`, `create_experiment`, `cancel_experiment`, `retry_supervisor` |
 | Author or reader | `list_datasets`, `get_dataset` |
 | Any role | `list_experiments` |
-| Author, reader or supervisor | `query_catalog`, `get_experiment`, `get_results` |
+| Author, reader or supervisor | `list_projects`, `get_project`, `list_runs`, `query_catalog`, `get_experiment`, `get_results` |
 | Host | `get_run_input`, `submit_turn`, `get_turn_output` |
 | Supervisor | `claim_experiment`, `renew_lease`, `release_lease`, `next_event`, `get_run_context`, `search_evidence`, `respond_to_event` |
 | Supervisor externally, author internally | `revise_result` |
+
+Use `projectId` in dataset and experiment creation or listing. Use `includeArchived: true` in lists to include archived items. Pass `experimentId` to `list_runs`. Launch inherits [project goals](API.md#projects-goals-and-archiving) unless you supply a replacement `goals`. Read `goalReport` with `get_results`.
 
 For setup send the dataset fields directly to `create_dataset`. Add a stable `idempotencyKey` to the [experiment payload](API.md) for `create_experiment`. The host must execute the returned manifest.
 

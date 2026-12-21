@@ -11,6 +11,14 @@ Usage
   devic-evals catalog state <experimentId> --run <id> --turn <n> [--reference <id>]
   devic-evals catalog replay <experimentId> --run <id> --turn <n> [--reference <id>]
   devic-evals freeze                            < dataset.json
+  devic-evals list <projects|datasets|experiments> [--project <id>] [--include-archived] [--offset N] [--limit N]
+  devic-evals list runs --experiment <id> [--include-archived] [--offset N] [--limit N]
+  devic-evals create-project                   < project.json
+  devic-evals project <projectId>
+  devic-evals set-goals <projectId>            < goals.json
+  devic-evals assign <datasets|experiments> <id> <projectId|none>
+  devic-evals archive <kind> <id> [--experiment <id>]
+  devic-evals restore <kind> <id> [--experiment <id>]
   devic-evals launch <idempotencyKey>           < experiment.json
   devic-evals inspect <experimentId>
   devic-evals dataset <datasetId>
@@ -41,6 +49,10 @@ Input and output
              A supervisor-only key needs --run and EVALS_LEASE_ID.
   freeze     Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
+  archive    Kinds: projects, datasets, experiments or runs (include --experiment).
+  set-goals  Replace project defaults for future experiments. Optional limits:
+             maxTotalCostUsd, minPassRate (%), maxMeanMessageLatencyMs,
+             maxMeanRunDurationMs, maxMeanTokensPerRun. Override in launch.goals.
   launch     Optional reasoningEfforts: ["inherit","low"] runs each model at
              both settings. Compare against the first model and effort pair.
   inspect    Resolve runs[].host.setupId in agentSetups for the initial prompt,
@@ -154,7 +166,94 @@ function seconds(raw, name, { min, max, integer }) {
 
 const experiment = (id, ...rest) => ['experiments', id, ...rest];
 
+const archiveCommand = (archived) => ({
+  args: ['kind', 'id'],
+  options: { experiment: { type: 'string' } },
+  build: ([kind, id], options) => {
+    if (
+      !['projects', 'datasets', 'experiments', 'runs'].includes(kind) ||
+      (kind === 'runs') !== !!options.experiment
+    )
+      throw usageError(
+        'Choose projects, datasets, experiments or runs. Only runs require --experiment.',
+      );
+    return {
+      path: ['archive'],
+      method: 'POST',
+      lease: false,
+      body: { kind, id, archived, experimentId: options.experiment },
+    };
+  },
+});
 const COMMANDS = {
+  list: {
+    args: ['kind'],
+    options: {
+      experiment: { type: 'string' },
+      project: { type: 'string' },
+      'include-archived': { type: 'boolean' },
+      limit: { type: 'string' },
+      offset: { type: 'string' },
+    },
+    build: ([kind], o) => {
+      if (
+        !['projects', 'datasets', 'experiments', 'runs'].includes(kind) ||
+        (o.project && !['datasets', 'experiments'].includes(kind)) ||
+        (kind === 'runs') !== !!o.experiment
+      )
+        throw usageError(
+          'Filter datasets or experiments with --project. Only runs require --experiment.',
+        );
+      return {
+        path: kind === 'runs' ? experiment(o.experiment, 'runs') : [kind],
+        lease: false,
+        query: {
+          ...(o.project && { projectId: o.project }),
+          ...(o['include-archived'] && { includeArchived: true }),
+          ...(o.limit && { limit: o.limit }),
+          ...(o.offset && { offset: o.offset }),
+        },
+      };
+    },
+  },
+  'create-project': {
+    args: [],
+    check: (v) => onlyKeys(v, ['name', 'target', 'goals'], 'Project'),
+    build: (_, o, body) => ({ method: 'POST', path: ['projects'], lease: false, body }),
+  },
+  project: { args: ['id'], build: ([id]) => ({ path: ['projects', id], lease: false }) },
+  'set-goals': {
+    args: ['id'],
+    check: (v) =>
+      onlyKeys(
+        v,
+        [
+          'maxTotalCostUsd',
+          'minPassRate',
+          'maxMeanMessageLatencyMs',
+          'maxMeanRunDurationMs',
+          'maxMeanTokensPerRun',
+        ],
+        'Goals',
+      ),
+    build: ([id], o, body) => ({
+      method: 'PUT',
+      path: ['projects', id, 'goals'],
+      lease: false,
+      body,
+    }),
+  },
+  assign: {
+    args: ['kind', 'id', 'projectId'],
+    build: ([kind, id, projectId]) => ({
+      path: ['membership'],
+      method: 'POST',
+      lease: false,
+      body: { kind, id, projectId: projectId === 'none' ? null : projectId },
+    }),
+  },
+  archive: archiveCommand(true),
+  restore: archiveCommand(false),
   draft: {
     args: ['idempotencyKey'],
     check: (body) => onlyKeys(body, ['name', 'catalog'], 'A draft'),
@@ -168,7 +267,7 @@ const COMMANDS = {
   },
   freeze: {
     args: [],
-    check: (body) => onlyKeys(body, ['name', 'cases', 'references'], 'A dataset'),
+    check: (body) => onlyKeys(body, ['name', 'cases', 'references', 'projectId'], 'A dataset'),
     build: (_args, _options, body) => ({ method: 'POST', path: ['datasets'], lease: false, body }),
   },
   launch: {

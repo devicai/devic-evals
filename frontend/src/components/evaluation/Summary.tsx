@@ -16,6 +16,7 @@ import {
 } from '../../lib/format';
 import { checkScale, experimentResult } from '../../lib/visual';
 import { CaseMatrix } from './CaseMatrix';
+import {GoalsCard} from './Goals';
 import { ExperimentOverview } from './ExperimentOverview';
 import { Issues } from './Issues';
 import { Meter } from './Meter';
@@ -351,6 +352,7 @@ export function Summary({ experiment }: { experiment: Experiment }) {
         />
       )}
       <ExperimentOverview experiment={experiment} />
+      <GoalsCard goals={experiment.goals} report={experiment.goalReport}/>
       <Issues experiment={experiment} />
       <Metrics experiment={experiment} />
       <Card size="small" id="experiment-result" title="Supervisor conclusion">

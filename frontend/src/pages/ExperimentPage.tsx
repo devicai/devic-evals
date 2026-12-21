@@ -1,3 +1,4 @@
+import {ArchiveAction, ProjectLabel} from '../components/evaluation/Organization';
 import { AgentSetup } from '../components/evaluation/AgentSetup';
 import { comparisonView } from '../lib/configurations';
 import { ExperimentCatalog } from './ExperimentCatalog';
@@ -86,7 +87,7 @@ function ExperimentPage() {
     {
       key: 'runs',
       label: `Runs (${experiment.runs.length})`,
-      children: <RunsTable experiment={comparison} />,
+      children: <RunsTable experiment={comparison} reload={resource.reload} />,
     },
     {
       key: 'agent',
@@ -118,7 +119,7 @@ function ExperimentPage() {
         resource={resource}
         trail={[{ label: 'Experiments', to: '/experiments' }]}
         title={experiment.name}
-        tag={<StatusTag status={experiment.status} />}
+        tag={<Space wrap><StatusTag status={experiment.status} /><ProjectLabel projectId={experiment.projectId} kind="experiments"/><ArchiveAction kind="experiments" item={experiment} reload={resource.reload}/></Space>}
         details={
           <>
             Created {formatDate(experiment.createdAt)}.{' '}
