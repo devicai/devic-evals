@@ -107,7 +107,7 @@ function RunPage() {
             children: (
               <Timeline
                 run={run}
-                input={item?.input}
+                item={item}
                 onBack={() => focusTurnMap(turn)}
                 dataset={dataset.data}
                 target={

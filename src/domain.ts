@@ -1,3 +1,4 @@
+import { checkInitialInput, type InputSource } from './initial-input';
 import {
   BadRequestException,
   ConflictException,
@@ -36,7 +37,14 @@ export interface Dataset {
   id: string;
   name: string;
   createdAt: string;
-  cases: { id: string; input: unknown; plan: unknown; referenceIds: string[] }[];
+  cases: {
+    id: string;
+    input: unknown;
+    inputSource?: InputSource;
+    inputPreview?: string;
+    plan: unknown;
+    referenceIds: string[];
+  }[];
   references: Reference[];
 }
 export interface Usage {
@@ -224,8 +232,9 @@ export function dataset(d: unknown): Dataset {
       assert(string(step.tool) && 'args' in step && 'output' in step, 'Missing reference data');
     }
   }
+  const recorded = new Map<string, string>();
   for (const c of d.cases) {
-    fields(c, 'id input plan referenceIds');
+    fields(c, 'id input inputSource inputPreview plan referenceIds');
     assert(
       string(c.id) &&
         !cases.has(c.id) &&
@@ -235,6 +244,7 @@ export function dataset(d: unknown): Dataset {
         c.referenceIds.every((id) => refs.has(id)),
       'Missing case input, plan, duplicate ID or unknown reference',
     );
+    checkInitialInput(c, c.referenceIds, recorded);
     cases.add(c.id);
   }
   return { ...d, id: randomUUID(), createdAt: now() } as Dataset;

@@ -2,6 +2,27 @@
 
 The service lives under `/api/v1`. All payloads use JSON. Set `x-api-key` when authentication is enabled. Trusted adapters supply any configured extension headers such as `x-client-uid`. Identifiers are opaque strings. Errors use HTTP status and `message`. Lists return `{data,pagination:{total,offset,limit,hasMore}}`.
 
+## Initial user messages
+
+Freeze the exact JSON value or original text in each case's `input`. The host's `GET /experiments/:id/runs/:runId/input` returns the full value in `input`. Send only that value as the user message. The supervisor context and the dataset expose two optional fields.
+
+- `inputSource` declares authorship. Use `{"kind":"reference","referenceId":"r1"}` for the unchanged user message from an authorized run. Its ID must occur in this case's `referenceIds`. A single reference cannot identify two different initial inputs. The optional `sha256` is the lowercase hash of the UTF-8 bytes of the string, or of JavaScript `JSON.stringify(input)` for structured data. The service checks a supplied digest at freeze time. The importer is responsible for the original trace and its attribution.
+- For a new, paraphrased or varied message use `{"kind":"synthetic","generator":"Claude Code"}`. The generator name is optional. Historical examples may still inform simulated replies through `referenceIds`. Omit `inputSource` when authorship is unknown. Historical evidence alone never establishes who wrote a message.
+- `inputPreview` is a display-only excerpt of 1–32,000 characters. For long inputs without an excerpt the UI displays the first 2,000 characters by default. Anyone with dataset access can read the entire value. Remove secrets before import. Dataset and MCP requests allow 12 MiB. Leave space for metadata within the 12 MiB snapshot limit.
+
+An external supervisor can write both fields directly during planning. To ask the configured internal supervisor, call `POST /inputs/generate` as author or supervisor with `{"instructions":"Ask for an exchange without an order number","examples":["Can I change my order?"]}`. Instructions are required (1–8,000 characters). Supply at most 12 optional, sanitized examples. Each request sends the supplied content to the configured model and can incur a charge. A successful response contains `input` (text or an object), `inputSource`, and available planning usage and cost. Disabled supervision returns 503. Invalid model output returns 502. Review the draft, copy only input and source into a case and have an author freeze the dataset. This step does not modify any existing case or experiment. The same stored message applies across models, variants and repetitions.
+
+```json
+{
+  "name": "Order questions",
+  "references": [{"id":"r1","steps":[]}],
+  "cases": [
+    {"id":"original","input":"Track order A1","inputSource":{"kind":"reference","referenceId":"r1"},"referenceIds":["r1"],"plan":{"goal":"Check status"}},
+    {"id":"missing-id","input":"Where is my order?","inputSource":{"kind":"synthetic","generator":"Claude Code"},"referenceIds":["r1"],"plan":{"goal":"Ask for the order number"}}
+  ]
+}
+```
+
 ## Projects, goals and archiving
 
 Projects are optional, tenant-scoped groups of datasets and experiments. An author can create one with `POST /projects`. The host supplies the external identity at run start. A project can omit `target` for shared evaluations.
@@ -40,7 +61,7 @@ Read `goalReport` on the experiment or its results. It contains `status` and `ch
 
 ## Datasets and experiments
 
-- POST /datasets freezes `{name, cases:[{id,input,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
+- POST /datasets freezes `{name, cases:[{id,input,inputSource?,inputPreview?,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
 - POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],reasoningEfforts?:string[],contextVariants?:ContextVariant[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
 - GET /experiments?limit=20&offset=0 lists summaries `{id,name,mode,status,createdAt,models,datasetId}`. GET /experiments/:id returns the summary plus `{runs,runSchema,experimentSchema,criteria,instructions,results,balance}`. The rest of the paths below are relative to /experiments/:id.
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
@@ -193,7 +214,7 @@ remains responsible for [context management](#host-reporting).
 
 - POST /leases with `{owner:string}` reserves the experiment for one supervisor. Returns `{leaseId,expiresAt}`. Renew with POST /leases/renew and release with POST /leases/release. Use header `x-evals-lease` on all supervisor operations except claiming. Do not send this capability to the executor.
 - GET /events/next?wait=10 waits up to 25 seconds. Returns `{status:"pending",id,kind,scope,turn?,schema?}` or `{status:"idle"|"completed"|"review_required"|"cancelled"}`. Kinds are turn, run_result, experiment_result. Request the same pending event again to resume. Scope is run ID or experiment.
-- GET /runs/:runId/context returns `{run,input,plan,referenceIds,referenceContexts,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
+- GET /runs/:runId/context returns `{run,input,inputSource?,inputPreview?,plan,referenceIds,referenceContexts,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
 - POST /events/:eventId/responses accepts a decision directly for a turn or `{value:object}` for a result. Retrying an identical event is safe. Resolve exactly the pending call IDs, including an empty array for text. Patch updates the isolated run state. A null value deletes that key.
 - GET /results returns `{results,balance,status}`. PUT /results/:scope with `{version:number,value:object,reason:string}` revises a result after completion. Read the current version first. A run correction marks the experiment review_required until its aggregate is revised. Criteria and usage cannot be changed through result edits.
 

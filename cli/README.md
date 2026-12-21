@@ -310,3 +310,15 @@ The tests start the real command against a local HTTP server with synthetic data
 
 The skill in [`../skills/devic-evals-supervisor`](../skills/devic-evals-supervisor/SKILL.md)
 teaches an agent how to supervise with these commands.
+
+## Initial user messages
+
+Keep the entire user value in `cases[].input`. Use `inputPreview` for an optional short display. The adapter marks original imported messages with `inputSource.kind="reference"`, their reference ID and SHA-256. Simulated transcripts without reliable origin stay unclassified. If you edit a question, replace the whole source with `{"kind":"synthetic","generator":"Claude Code"}`. You may retain evidence references.
+
+An external supervisor can compose the message directly. To spend one internal supervisor inference on a draft, run the following command and review its output.
+
+```sh
+echo '{"instructions":"Ask for an exchange without giving an order number"}' | devic-evals generate-input
+```
+
+Copy `input` and `inputSource` to the case before `devic-evals freeze < dataset.json`. Inspect the saved fields with `devic-evals dataset "$DATASET_ID"` or use `devic-evals context "$EXPERIMENT_ID" "$RUN_ID"` with an active lease. See the [complete mixed dataset example](../API.md#initial-user-messages).

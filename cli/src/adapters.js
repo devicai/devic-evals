@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Local conversions only. Never copy a complete trace or a supervisor decision into a turn.
 import { usageError } from './client.js';
 
@@ -298,7 +299,13 @@ export function toDataset(data, { from, name = 'Imported traces', map }) {
         ...(simulated ? { simulated: true } : {}),
         ...(run.turns ? { turns: run.turns } : {}),
       };
-      cases.push({ id, input: run.input, referenceIds: [id], plan: { source, needsReview: true } });
+      // Reimported simulations do not establish original user authorship.
+      const sha256 = createHash('sha256')
+        .update(typeof run.input === 'string' ? run.input : JSON.stringify(run.input))
+        .digest('hex');
+      cases.push({ id, input: run.input,
+        ...(!simulated && { inputSource: { kind: 'reference', referenceId: id, sha256 } }),
+        referenceIds: [id], plan: { source, needsReview: true } });
     } catch (error) {
       throw usageError('Run ' + (index + 1) + ': ' + error.message);
     }

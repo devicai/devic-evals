@@ -272,12 +272,18 @@ export interface DatasetSummary extends Grouped {
   references: number;
 }
 
+export type InputSource =
+  | { kind: 'reference'; referenceId: string; sha256?: string }
+  | { kind: 'synthetic'; generator?: string };
+
 export interface DatasetInput {
   projectId?: string;
   name: string;
   cases: {
     id: string;
     input: unknown;
+    inputSource?: InputSource;
+    inputPreview?: string;
     plan: unknown;
     referenceIds: string[];
   }[];
@@ -379,7 +385,7 @@ interface Options {
 async function send(path: string, options: Options = {}) {
   const { method = 'GET', body, headers, signal } = options;
   const key = apiKey.get();
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(path === '/inputs/generate' ? 65000 : TIMEOUT_MS);
   let response: Response;
   let text: string;
   try {
@@ -556,3 +562,6 @@ export type CatalogTool = {
 };
 export const queryCatalog = <T>(experimentId: string, body: unknown, signal: AbortSignal) =>
   write<T>(`/experiments/${id(experimentId)}/catalog/query`, { method: 'POST', body, signal });
+
+export const generateInput = (instructions: string) =>
+  write<{ input: unknown; inputSource: InputSource }>('/inputs/generate', { method: 'POST', body: { instructions } });

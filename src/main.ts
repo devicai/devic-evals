@@ -1,3 +1,4 @@
+import { json } from 'express';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -12,6 +13,7 @@ export async function makeApp() {
   const config = app.get<ModuleConfig>(CONFIG);
   const prefix = config.server.basePath ?? '/api/v1';
   app.setGlobalPrefix(prefix, { exclude: ['health', 'health/ready'] });
+  app.use([prefix + '/datasets', prefix + '/mcp'], json({ limit: '12mb' }));
   app.useBodyParser('json', { limit: '2mb' });
   if (config.server.cors?.enabled) app.enableCors({ origin: config.server.cors.origins });
   const spec = new DocumentBuilder()

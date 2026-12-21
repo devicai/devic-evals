@@ -74,6 +74,19 @@ beforeAll(async () => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const packet = JSON.parse(JSON.parse(raw).messages[1].content);
+    if (!packet.event && packet.instructions) {
+      const content =
+        packet.instructions === 'invalid'
+          ? { input: 'X', inputSource: { kind: 'reference' } }
+          : { input: { question: 'Order status?' } };
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(content) } }],
+          usage: { cost: 0.01 },
+        }),
+      );
+      return;
+    }
     packets.push(packet.event.kind);
     contexts.push(packet.referenceContexts);
     const id = packet.catalog?.id;
@@ -359,6 +372,10 @@ test('CLI can claim and answer a real HTTP event', async () => {
       );
       child.stdin?.end(input ? JSON.stringify(input) : undefined);
     });
+  expect(await cli(['generate-input'], '', { instructions: 'Draft a question' })).toMatchObject({
+    input: { question: 'Order status?' },
+    inputSource: { kind: 'synthetic' },
+  });
   const { leaseId } = await cli(['claim', e.id, '--owner', 'cli']);
   await api(run + '/turns', text);
   const event = await cli(['next', e.id], leaseId);
@@ -422,9 +439,10 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
   await api(resource, { name: 'Other' }, b, 404, 'PATCH');
   await api(resource, undefined, b, 404, 'DELETE');
   const catalog = await api(path + '/available-tools');
-  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(29);
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(30);
   expect(catalog.map((tool: { name: string }) => tool.name)).toEqual(
     expect.arrayContaining([
+      'generate_input',
       'list_runs',
       'list_projects',
       'get_project',
@@ -501,7 +519,13 @@ test('MCP supervisor and REST host share the same run state, evidence and result
     const goals = { minPassRate: 100, maxTotalCostUsd: 0.1 };
     await invoke(client, 'set_project_goals', { projectId, goals });
     expect((await invoke(client, 'get_project', { projectId })).goals).toEqual(goals);
-    const d = await invoke(client, 'create_dataset', data);
+    const draft = await invoke(client, 'generate_input', { instructions: 'Draft a question' });
+    expect(draft.inputSource.kind).toBe('synthetic');
+    const d = await invoke(client, 'create_dataset', {
+      ...data,
+      cases: [{ ...data.cases[0], inputSource: { kind: 'reference', referenceId: 'a' } }],
+    });
+    expect(d.cases[0].inputSource.referenceId).toBe('a');
     await invoke(client, 'set_project', { kind: 'datasets', id: d.id, projectId });
     const e = await invoke(client, 'create_experiment', {
       ...plan,
@@ -1170,4 +1194,48 @@ test('native auto-capture belongs to one target, retains the first snapshot and 
     409,
   );
   expect((await api(path + '/catalog/query', { op: 'summary' }, {}, 200)).totalTools).toBe(2);
+});
+
+test('supervisor drafts an input and the host receives the frozen value for each model', async () => {
+  const instructions = { instructions: 'A question', examples: ['An example'] };
+  await api('/inputs/generate', instructions, { 'x-api-key': host }, 403);
+  await api('/inputs/generate', { instructions: 'invalid' }, {}, 502);
+  await api('/inputs/generate', { ...instructions, endpoint: 'other' }, {}, 400);
+  const draft = await api('/inputs/generate', instructions, { 'x-api-key': supervisorKey }, 200);
+  expect(draft).toMatchObject({
+    input: { question: 'Order status?' },
+    inputSource: { kind: 'synthetic' },
+    costUsd: 0.01,
+  });
+  const reference = {
+    ...data.cases[0],
+    input: 'x'.repeat(2150000),
+    inputSource: { kind: 'reference', referenceId: 'a' },
+    inputPreview: 'short',
+  };
+  const sample = {
+    ...data.cases[0],
+    id: 'new',
+    input: draft.input,
+    inputSource: draft.inputSource,
+  };
+  const d = await api('/datasets', { ...data, cases: [reference, sample] });
+  const experiment = await api(
+    '/experiments',
+    { ...plan, models: ['one', 'two'], datasetId: d.id },
+    { 'idempotency-key': randomUUID() },
+  );
+  const path = '/experiments/' + experiment.id;
+  const lease = await api(path + '/leases', { owner: 'supervisor' });
+  expect(experiment.runs).toHaveLength(4);
+  for (const r of experiment.runs) {
+    const run = path + '/runs/' + r.id;
+    const c = r.caseId === 'new' ? sample : reference;
+    expect(await api(run + '/input')).toEqual({ model: r.model, input: c.input });
+    const ctx = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
+    expect(ctx.inputSource).toEqual(c.inputSource);
+    expect(ctx.input).toEqual(c.input);
+    expect(ctx.inputPreview).toEqual(r.caseId === 'new' ? undefined : 'short');
+  }
+  await api('/datasets/' + d.id, undefined, { 'x-client-uid': 'b' }, 404);
 });

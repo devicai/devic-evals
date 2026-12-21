@@ -1,3 +1,4 @@
+import { GenerateInput, InputOrigin } from './InputOrigin';
 import { Button, Card, Form, Input, Select, type FormInstance } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
@@ -171,6 +172,33 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                     extra="What the assistant receives at the start."
                   >
                     <ValueInput label="Input" />
+                  </Form.Item>
+                  <GenerateInput
+                    apply={({ input, inputSource }) => {
+                      const base = ['cases', field.name] as const;
+                      form.setFieldValue(
+                        [...base, 'input'],
+                        typeof input === 'string'
+                          ? { format: 'text', text: input }
+                          : { format: 'json', text: JSON.stringify(input, null, 2) },
+                      );
+                      form.setFieldValue([...base, 'inputSource'], inputSource);
+                      form.setFieldValue([...base, 'inputPreview'], undefined);
+                    }}
+                  />
+                  <Form.Item
+                    label="Input origin"
+                    name={[field.name, 'inputSource']}
+                    extra="Use a dataset reference only for an exact copy. Mark edits and new scenarios as generated."
+                  >
+                    <InputOrigin references={referenceIds} />
+                  </Form.Item>
+                  <Form.Item
+                    label="Preview (optional)"
+                    name={[field.name, 'inputPreview']}
+                    extra="Display only. Long inputs get an automatic preview."
+                  >
+                    <Input.TextArea rows={2} maxLength={32000} />
                   </Form.Item>
                   <Form.Item
                     label="Plan for the supervisor"

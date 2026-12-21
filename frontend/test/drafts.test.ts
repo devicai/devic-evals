@@ -64,7 +64,9 @@ test('datasets over the request limit are rejected', () => {
     ...dataset,
     cases: [{ ...dataset.cases[0], input: 'ñ'.repeat(1024 * 1024) }],
   };
-  assert.match(datasetProblems(big).join(), /2 MiB/);
+  assert.deepEqual(datasetProblems(big), []);
+  big.cases[0].input = 'ñ'.repeat(6 * 1024 * 1024);
+  assert.match(datasetProblems(big).join(), /12 MiB/);
 });
 
 test('values are checked according to their format', () => {
@@ -136,5 +138,26 @@ test('copy and form editing preserve historical prompts, schemas and empty catal
   }
   for (const invalid of [{ systemPrompt: 0 }, { availableTools: ['x'] }, { availableTools: [{name:'x'}, {name:'x'}] }]) {
     assert.ok(datasetProblems({ ...dataset, references: [{ ...dataset.references[0], ...invalid }] }).length);
+  }
+});
+
+test('preserves original and generated inputs independently of supporting evidence', () => {
+  const reference = { kind: 'reference' as const, referenceId: 'r', sha256: 'f'.repeat(64) };
+  const generated = { kind: 'synthetic' as const, generator: 'Local' };
+  const d = {
+    ...dataset,
+    cases: [
+      { ...dataset.cases[0], inputSource: reference, inputPreview: 'Short' },
+      { ...dataset.cases[0], id: 'v', input: { question: 'New' }, inputSource: generated },
+    ],
+  };
+  assert.deepEqual(datasetProblems(d), []);
+  assert.deepEqual(toDataset(fromDataset(d)), d);
+  for (const inputSource of [
+    { ...reference, referenceId: 'gone' },
+    { ...generated, referenceId: 'r' },
+    { kind: 'wrong' },
+  ]) {
+    assert.ok(datasetProblems({ ...d, cases: [{ ...d.cases[0], inputSource }] }).length);
   }
 });

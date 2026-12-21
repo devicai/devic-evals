@@ -108,6 +108,13 @@ export class ApiController {
   membership(@Caller() a: Actor, @Body() body: unknown) {
     return this.evaluations.membership(a, body);
   }
+  @Access(...permissions.generateInput)
+  @Input('generateInput')
+  @Post('inputs/generate')
+  @HttpCode(200)
+  generateInput(@Body() body: unknown) {
+    return this.evaluations.generateInput(body);
+  }
   @Access(...permissions.createDataset)
   @Input('createDataset')
   @Post('datasets')

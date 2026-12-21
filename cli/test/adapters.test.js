@@ -41,6 +41,9 @@ test('LangChain messages_to_dict and flat messages preserve call order, not resu
   assert.equal(d.references[0].systemPrompt, lc.messages[0].data.content);
   assert.deepEqual(d.cases[0].referenceIds, ['books-1']);
   assert.equal(d.cases[0].input, lc.messages[1].data.content);
+  assert.equal(d.cases[0].inputSource.kind, 'reference');
+  assert.equal(d.cases[0].inputSource.referenceId, 'books-1');
+  assert.match(d.cases[0].inputSource.sha256, /^[a-f0-9]{64}$/);
   assert.equal(d.cases[0].plan.needsReview, true);
   assert.deepEqual(d.cases[0].plan.source.turns[0].callIds, ['a', 'b']);
   const flat = lc.messages.map(({ type, data }) => ({ type, ...data }));

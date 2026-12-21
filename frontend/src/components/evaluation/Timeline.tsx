@@ -1,3 +1,4 @@
+import { InitialInput } from './InitialInput';
 import { ContextDetail } from './ContextComparison';
 import { evidencePath, resolveEvidence, sameOutput } from '../../lib/evidence';
 import { useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
@@ -315,13 +316,13 @@ export interface TimelineTarget {
 
 export function Timeline({
   run,
-  input,
+  item,
   dataset,
   target,
   onBack,
 }: {
   run: Run;
-  input: unknown;
+  item?: Dataset['cases'][number];
   dataset?: Dataset;
   target?: TimelineTarget;
   onBack?: () => void;
@@ -360,9 +361,9 @@ export function Timeline({
 
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
-      {input !== undefined && (
+      {item && dataset && (
         <Entry icon={faRightToBracket} title={<Text strong>Initial input</Text>}>
-          <JsonView value={input} label="Initial input" />
+          <InitialInput key={run.id} item={item} datasetId={dataset.id} />
         </Entry>
       )}
       {run.turns.map((item) => (

@@ -422,3 +422,12 @@ devic-evals release <experimentId>; rm -f "$session"
 Release the lease as well when you stop halfway. Then tell the user the status, the
 conclusion for each model, the criteria that were not met and the turns marked
 `review`, and which replies were inferred without evidence.
+
+## Initial message provenance
+
+Before freezing a dataset, decide who wrote the first user message for each case.
+
+1. For a verbatim trace, keep the full input, set `inputSource` to `{"kind":"reference","referenceId":"r1"}` and include `r1` in `referenceIds`. Preserve the adapter's SHA-256. Leave the source absent if unknown.
+2. To exercise a missing or rare scenario, write a plausible new message yourself. Mark it `{"kind":"synthetic","generator":"Claude Code"}` with your own name. Use this origin even for small edits. Retain relevant evidence in `referenceIds` without claiming the user wrote the new request. Keep expectations out of the input.
+3. If internal generation is configured and authorized, `devic-evals generate-input`, MCP `generate_input` or `POST /inputs/generate` accepts `{"instructions":"Ask a vague follow-up","examples":["When will it arrive?"]}`. This spends one inference. Supply only sanitized examples. Check the draft, then copy only `input` and `inputSource` to your case. External authors can skip this call.
+4. An author freezes the cases once. Compare every model on identical inputs. The optional `inputPreview` helps a human skim a long message. Always evaluate the complete `context.input`. Never inject previews, source labels or the plan into the user message. Report measured performance on recorded and synthetic inputs separately.
