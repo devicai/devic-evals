@@ -150,6 +150,11 @@ export interface Run {
   reasoningEffort?: string;
   host?: {
     setupId?: string;
+    contextRecoveredAt?: string;
+    initialContext?: Array<{ source:'synthetic'|'recorded'|'unknown' } & (
+      | {role:'system'|'developer'|'assistant'|'user';text:string}
+      | {role:'tool';tool:string;args:unknown;output:unknown}
+    )>;
     model: string;
     provider: string;
     kind: string;

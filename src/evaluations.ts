@@ -12,7 +12,7 @@ import {
   replayPages,
   type BoundRun,
 } from './catalog';
-import { setupSchema } from './agent-setup';
+import { setupSchema, initialContextSchema } from './agent-setup';
 import {
   archiveSchema,
   goalsSchema,
@@ -384,7 +384,11 @@ export class Evaluations {
   // Bind once, under the same optimistic lock as turn submission. The host
   // supplies a random capability per invocation, never exposed in the trace.
   start(a: Actor, id: string, run: string, body: unknown, key: string) {
-    fields(body, 'executionId kind target provider model finalTool setup');
+    fields(body, 'executionId kind target provider model finalTool setup initialContext');
+    const initialContext =
+      body.initialContext === undefined
+        ? undefined
+        : parse(initialContextSchema, body.initialContext, 'initial context');
     const setup = body.setup === undefined ? undefined : parse(setupSchema, body.setup);
     const { executionId, kind, target, provider, model, finalTool } = body;
     assert(
@@ -430,6 +434,7 @@ export class Evaluations {
       if (setup && setupId) (e.agentSetups ??= {})[setupId] = setup;
       r.host = {
         ...(setupId ? { setupId } : {}),
+        ...(initialContext !== undefined ? { initialContext } : {}),
         executionId,
         kind,
         target,
@@ -440,6 +445,32 @@ export class Evaluations {
         startedAt: now(),
       };
       return { started: true };
+    });
+  }
+
+  // The host that reserved a legacy run can attest to missing history once.
+  // Never replace a start-time declaration, including an explicit empty history.
+  recoverInitialContext(a: Actor, id: string, run: string, body: unknown, key: string) {
+    fields(body, 'initialContext');
+    const history = parse(initialContextSchema, body.initialContext, 'initial context');
+    return this.db.change(a.scope, id, (e) => {
+      const r = findRun(e, run);
+      if (!r.host || !key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest)
+        throw new ForbiddenException('Reserved for another host');
+      conflict(
+        e.status === 'completed' && r.status === 'completed',
+        'Only completed experiments support history recovery',
+      );
+      if (r.host.initialContext !== undefined) {
+        conflict(
+          !!r.host.contextRecoveredAt && isDeepStrictEqual(history, r.host.initialContext),
+          'Initial context already declared',
+        );
+      } else {
+        r.host.initialContext = history;
+        r.host.contextRecoveredAt = now();
+      }
+      return { contextRecoveredAt: r.host.contextRecoveredAt };
     });
   }
 

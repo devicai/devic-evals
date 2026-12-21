@@ -84,6 +84,9 @@ for evidence searches after the dataset is frozen.
 2. Reserve the run with `start(binding)` on the [example host](../examples/host.mjs).
    Use one instance per run. It keeps the reservation key in memory. Report
    the actual setup and acknowledge the applied policy in `setup.contextVariant`.
+   Set `binding.initialContext = []` when starting from user input alone.
+   If replaying history, declare [the exact exchanges](../API.md#history-before-turn-1).
+   Keep reference steps private to the supervisor when testing tool selection.
 3. Before dispatching any business tool, convert each complete assistant
    message using `adapt turn --from langchain --seq 1` or
    `adapt turn --from opentraces --seq 1`. The latter accepts an agent step
