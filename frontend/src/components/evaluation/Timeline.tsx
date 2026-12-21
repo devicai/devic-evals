@@ -186,7 +186,7 @@ function TurnEntries({
   const { usage, decision } = turn;
   return (
     <>
-      {turn.contextReport && <ContextDetail report={turn.contextReport} />}
+      {turn.contextReport && <ContextDetail turn={turn} />}
       <Entry
         icon={faCommentDots}
         title={

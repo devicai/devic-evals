@@ -1,6 +1,13 @@
-import { Card, Table, Tag, Typography, Space } from 'antd';
-import type { ContextVariant, Experiment, ContextReport } from '../../api';
-import { formatCost, formatNumber } from '../../lib/format';
+import { Card, Table, Tag, Typography, Space, Tooltip, theme } from 'antd';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import {
+  faCompress,
+  faTriangleExclamation,
+  faCircleXmark,
+} from '@fortawesome/free-solid-svg-icons';
+import { compactionEvent } from '../../lib/visual';
+import type { ContextVariant, Experiment, Turn } from '../../api';
+import { formatCost, formatDuration, formatNumber } from '../../lib/format';
 import { JsonView } from './JsonView';
 
 export function Policy({ variant }: { variant: ContextVariant }) {
@@ -121,34 +128,69 @@ export function ContextComparison({ experiment }: { experiment: Experiment }) {
   );
 }
 
-export function ContextDetail({ report }: { report: ContextReport }) {
-  const c = report.compaction;
+function useCompactionStyle(turn: Turn) {
+  const { token } = theme.useToken();
+  const event = compactionEvent(turn);
+  if (!event) return;
+  const styles = {
+    applied: [faCompress, token.colorText, token.colorInfoBg, token.blue6],
+    failed: [faCircleXmark, token.colorErrorText, token.colorErrorBg, token.colorErrorBorder],
+    degraded: [
+      faTriangleExclamation,
+      token.colorWarningText,
+      token.colorWarningBg,
+      token.colorWarningBorder,
+    ],
+  } as const;
+  const [icon, color, backgroundColor, borderColor] = styles[event.status];
+  return { ...event, icon, style: { color, backgroundColor, borderColor } };
+}
+
+export function CompactionMark({ turn, onOpen }: { turn: Turn; onOpen: (seq: number) => void }) {
+  const event = useCompactionStyle(turn);
+  if (!event) return null;
+  const label = event.title + ' · ' + event.timing;
   return (
+    <Tooltip title={label}>
+      <button
+        type="button"
+        className="call-mark mark-link"
+        aria-label={'Open ' + label}
+        style={event.style}
+        onClick={() => onOpen(turn.seq)}
+      >
+        <FontAwesomeIcon icon={event.icon} />
+      </button>
+    </Tooltip>
+  );
+}
+
+export function ContextDetail({ turn }: { turn: Turn }) {
+  const event = useCompactionStyle(turn);
+  const report = turn.contextReport;
+  if (!report) return null;
+  const c = report.compaction;
+  const history = (
+    <Space wrap size={[8, 4]}>
+      <Typography.Text strong>{event ? 'Estimated history' : 'Context'}</Typography.Text>
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {formatNumber(report.beforeTokens)} → {formatNumber(report.afterTokens)} tokens
+      </span>
+      {report.offloadedMessages > 0 && (
+        <Tag color="cyan">{report.offloadedMessages} messages offloaded</Tag>
+      )}
+      {report.skip && !event && <Typography.Text type="secondary">{report.skip}</Typography.Text>}
+    </Space>
+  );
+  const details = (
     <details>
       <summary style={{ cursor: 'pointer' }}>
-        <Space wrap>
-          <Typography.Text strong>Context</Typography.Text>
-          {formatNumber(report.beforeTokens)} → {formatNumber(report.afterTokens)} tokens
-          {c && (
-            <Tag color={c.status === 'applied' ? 'blue' : 'warning'}>Compaction · {c.status}</Tag>
-          )}
-          {report.offloadedMessages > 0 && (
-            <Tag color="cyan">{report.offloadedMessages} messages offloaded</Tag>
-          )}
-          {report.skip && <Typography.Text type="secondary">{report.skip}</Typography.Text>}
-        </Space>
+        {event
+          ? c?.preview
+            ? 'View checkpoint and measurements'
+            : 'View context measurements'
+          : history}
       </summary>
-      {c && (
-        <div>
-          {c.model} ·{' '}
-          {c.usage
-            ? formatCost(c.usage.costUsd) +
-              ' · ' +
-              formatNumber(c.usage.inputTokens + c.usage.outputTokens) +
-              ' tokens'
-            : 'Cost unknown'}
-        </div>
-      )}
       {c?.preview && (
         <>
           <strong>Checkpoint preview</strong>
@@ -163,5 +205,52 @@ export function ContextDetail({ report }: { report: ContextReport }) {
       )}
       <JsonView label="Context measurements" value={report} maxHeight={250} />
     </details>
+  );
+  if (!event || !c) return details;
+  return (
+    <aside
+      aria-label={event.title + ' · ' + event.timing}
+      style={{
+        border: '1px solid',
+        borderLeftWidth: 4,
+        ...event.style,
+        borderRadius: 8,
+        padding: '12px 16px',
+        display: 'grid',
+        gap: 6,
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        overflowWrap: 'anywhere',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 6,
+        }}
+      >
+        <Space size={8} wrap>
+          <FontAwesomeIcon icon={event.icon} />
+          <strong style={{ fontSize: 16 }}>{event.title}</strong>
+          <span>· {event.timing}</span>
+        </Space>
+        <Space size={[12, 0]} wrap>
+          {[
+            c.model,
+            c.usage && formatNumber(c.usage.inputTokens + c.usage.outputTokens) + ' tokens',
+            c.usage ? formatCost(c.usage.costUsd) : 'Cost unknown',
+            c.usage && formatDuration(c.usage.latencyMs),
+          ]
+            .filter(Boolean)
+            .map((value, index) => (
+              <Typography.Text key={index}>{value}</Typography.Text>
+            ))}
+        </Space>
+      </div>
+      {history}
+      {details}
+    </aside>
   );
 }

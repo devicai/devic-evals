@@ -2,6 +2,7 @@ import { Button, Card, Space, Tooltip, Typography, theme } from 'antd';
 import type { Billing, Run } from '../../api';
 import { countVerdicts } from '../../lib/evaluation';
 import { formatCost, formatDuration, formatNumber } from '../../lib/format';
+import { CompactionMark } from './ContextComparison';
 import { outcomeOf, toolLanes, verdictOf } from '../../lib/visual';
 import { VerdictSummary, VerdictTag } from './Tags';
 import { hasBilling, UsageSummary } from './UsageSummary';
@@ -90,6 +91,18 @@ function TurnMap({ run, selected, onOpen }: { run: Run; selected?: number; onOpe
           </tr>
         </thead>
         <tbody>
+          {run.turns.some((t) => t.contextReport?.compaction) && (
+            <tr>
+              <th scope="row" style={sticky}>
+                Context compaction
+              </th>
+              {run.turns.map((turn) => (
+                <td key={turn.id}>
+                  {turn.contextReport?.compaction && <CompactionMark turn={turn} onOpen={onOpen} />}
+                </td>
+              ))}
+            </tr>
+          )}
           {shown.map((lane) => (
             <tr key={lane.tool}>
               <th scope="row" style={sticky} title={`${lane.tool}: ${lane.total} calls`}>

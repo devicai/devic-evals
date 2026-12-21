@@ -2,6 +2,18 @@
 import type { Criterion, Experiment, ResultVersion, Run, Turn, Verdict } from '../api';
 import { countVerdicts, EXPERIMENT_SCOPE, runUsage, versionsOf } from './evaluation.ts';
 
+export function compactionEvent(turn: Turn) {
+  const report = turn.contextReport;
+  if (!report?.compaction) return;
+  const { status } = report.compaction;
+  const title = {
+    applied: 'Context compacted',
+    degraded: 'Compaction degraded',
+    failed: 'Compaction failed',
+  }[status];
+  return { title, status, timing: 'Before turn ' + turn.seq };
+}
+
 export type TurnVerdict = Verdict | 'pending';
 
 /**

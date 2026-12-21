@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { ResultVersion, Run, Turn, Verdict } from '../src/api.ts';
 import {
   caseMatrix,
+  compactionEvent,
   checkScale,
   countOutcomes,
   coverage,
@@ -28,6 +29,24 @@ const turn = (seq: number, verdict?: Verdict, extra: Partial<Turn> = {}): Turn =
   decision: verdict && { verdict, observation: `${verdict} ${seq}`, replies: [] },
   ...extra,
 });
+test('mark compaction before the right turn and distinguish attempts from offload or skips', () => {
+  const history = { beforeTokens: 6100, afterTokens: 2180, offloadedMessages: 2 };
+  assert.equal(compactionEvent(turn(1)), undefined);
+  assert.equal(compactionEvent(turn(2, 'pass', { contextReport: history })), undefined);
+  assert.equal(
+    compactionEvent(turn(3, 'pass', { contextReport: { ...history, skip: 'below-threshold' } })),
+    undefined,
+  );
+  for (const [status, title] of [
+    ['applied', 'Context compacted'],
+    ['failed', 'Compaction failed'],
+    ['degraded', 'Compaction degraded'],
+  ] as const) {
+    const item = turn(4, 'pass', { contextReport: { ...history, compaction: { status } } });
+    assert.deepEqual(compactionEvent(item), { title, status, timing: 'Before turn 4' });
+  }
+});
+
 const run = (verdicts: (Verdict | undefined)[], extra: Partial<Run> = {}): Run => ({
   id: 'r',
   caseId: 'c',
