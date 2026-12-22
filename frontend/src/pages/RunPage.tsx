@@ -24,7 +24,7 @@ import { runDetails } from '../lib/visual';
 import { useExperiment } from './ExperimentLayout';
 
 function RunPage() {
-  const { canRead } = useSession();
+  const { canRead, runAction } = useSession();
   const { runId } = useParams();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -89,6 +89,22 @@ function RunPage() {
         title={item?.title || run.caseId}
         tag={
           <Space wrap>
+            {runAction &&
+              !run.archivedAt &&
+              !experiment.archivedAt &&
+              experiment.status === 'running' &&
+              run.status === 'ready' &&
+              !run.turns.length &&
+              !run.host &&
+              runAction({
+                experimentId: experiment.id,
+                runId: run.id,
+                projectId: experiment.projectId,
+                target: experiment.catalogTarget,
+                model: run.model,
+                mode: experiment.mode,
+                reload: resource.reload,
+              })}
             {comparison && (
               <Link className="link" to={experimentPath + '?' + comparison}>
                 Compare side by side →

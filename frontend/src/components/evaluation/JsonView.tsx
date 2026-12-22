@@ -37,6 +37,7 @@ export function JsonView({
         style={{
           margin: 0,
           padding: '8px 32px 8px 8px',
+          color: token.colorText,
           maxHeight,
           overflow: 'auto',
           whiteSpace: 'pre-wrap',

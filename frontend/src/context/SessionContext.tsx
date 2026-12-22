@@ -10,7 +10,18 @@ import {
 import { apiKey, getSession, type ApiError, type Session } from '../api';
 import { useResource } from '../hooks/useResource';
 
+export type RunAction = (run: {
+  experimentId: string;
+  runId: string;
+  projectId?: string;
+  target?: { kind: string; target: string };
+  model: string;
+  mode: 'internal' | 'external';
+  reload: () => void;
+}) => ReactNode;
+
 interface SessionContextValue {
+  runAction?: RunAction;
   session?: Session;
   hosted?: boolean;
   error?: ApiError;
@@ -71,10 +82,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
 export function HostedSession({
   children,
+  runAction,
   internalEnabled,
 }: {
   children: ReactNode;
   internalEnabled: boolean;
+  runAction?: RunAction;
 }) {
   const value: SessionContextValue = {
     session: {
@@ -87,6 +100,7 @@ export function HostedSession({
     },
     loading: false,
     hosted: true,
+    runAction,
     canWrite: true,
     canRead: true,
     hasKey: false,
