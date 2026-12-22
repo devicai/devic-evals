@@ -25,11 +25,23 @@ export const inputPreview = z
   .max(32000)
   .refine((v) => !!v.trim());
 
+export const caseBrief = {
+  title: name.optional(),
+  expectations: z
+    .array(z.strictObject({ id: name, text: inputPreview }))
+    .refine((items) => new Set(items.map(({ id }) => id)).size === items.length)
+    .optional(),
+};
+
 export function checkInitialInput(
   item: Record<string, unknown>,
   ids: string[],
   recorded: Map<string, string>,
 ) {
+  if (!z.object(caseBrief).safeParse(item).success)
+    throw new BadRequestException(
+      'Invalid case title or expectations. Use unique IDs and non-empty text.',
+    );
   if (item.inputPreview !== undefined && !inputPreview.safeParse(item.inputPreview).success)
     throw new BadRequestException('Expected a non-empty input preview of at most 32000 characters');
   // Historical datasets do not tell us who supplied the first message.

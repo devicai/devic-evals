@@ -55,6 +55,9 @@ Input and output
   freeze     Keep case.input complete. For a verbatim copy set inputSource to
              {"kind":"reference","referenceId":"r1"} with r1 in referenceIds.
              For a new or edited prompt use {"kind":"synthetic","generator":"Claude Code"}.
+             Optional case title and expectations [{id,text}] describe the checks.
+             To grade each ID, include assessments in runSchema with status met,
+             not_met or unclear and optional note and evidence [{turn,call?}].
              A display-only inputPreview is optional. Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
   archive    Kinds: projects, datasets, experiments or runs (include --experiment).

@@ -1212,6 +1212,8 @@ test('supervisor drafts an input and the host receives the frozen value for each
     input: 'x'.repeat(2150000),
     inputSource: { kind: 'reference', referenceId: 'a' },
     inputPreview: 'short',
+    title: 'Find an order',
+    expectations: [{ id: 'lookup', text: 'Read the order first' }],
   };
   const sample = {
     ...data.cases[0],
@@ -1235,6 +1237,8 @@ test('supervisor drafts an input and the host receives the frozen value for each
     const ctx = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
     expect(ctx.inputSource).toEqual(c.inputSource);
     expect(ctx.input).toEqual(c.input);
+    expect(ctx.title).toEqual(r.caseId === 'new' ? undefined : reference.title);
+    expect(ctx.expectations).toEqual(r.caseId === 'new' ? undefined : reference.expectations);
     expect(ctx.inputPreview).toEqual(r.caseId === 'new' ? undefined : 'short');
   }
   await api('/datasets/' + d.id, undefined, { 'x-client-uid': 'b' }, 404);

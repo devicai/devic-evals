@@ -26,9 +26,11 @@ export function ContextSummary({ run }: { run: Run }) {
             </Link>
           </>
         ) : info.kind === 'fresh' ? (
-          <Link className="link" to="?turn=1">
-            View first model response →
-          </Link>
+          run.turns.length > 0 && (
+            <Link className="link" to={'?turn=' + run.turns[0].seq}>
+              View first model response →
+            </Link>
+          )
         ) : (
           <Text type="secondary">The host did not report how this run started.</Text>
         )}

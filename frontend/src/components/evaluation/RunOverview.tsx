@@ -1,16 +1,15 @@
-import { Button, Card, Space, Tooltip, Typography, theme } from 'antd';
+import { Card, Space, Tooltip, Typography, theme } from 'antd';
 import type { Billing, Run } from '../../api';
 import { countVerdicts } from '../../lib/evaluation';
 import { formatCost, formatDuration, formatNumber } from '../../lib/format';
 import { CompactionMark } from './ContextComparison';
-import { outcomeOf, toolLanes, verdictOf } from '../../lib/visual';
-import { VerdictSummary, VerdictTag } from './Tags';
+import { toolLanes, verdictOf } from '../../lib/visual';
+import { VerdictSummary } from './Tags';
 import { hasBilling, UsageSummary } from './UsageSummary';
-import { OutcomeIcon, OutcomeTag, useOutcomeColors, verdictLabel } from './Verdicts';
+import { OutcomeIcon, useOutcomeColors, verdictLabel } from './Verdicts';
 
 const { Text } = Typography;
 const LANES = 8;
-const ISSUES = 3;
 
 /** Opens a turn of the conversation, or one of its calls. */
 export type OpenTurn = (turn: number, call?: string) => void;
@@ -21,14 +20,6 @@ const USAGE = [
   { key: 'tokens', label: 'Tokens', format: formatNumber },
 ] as const;
 
-/** Returns the reader from a turn of the conversation to its place in the map. */
-export function focusTurnMap(turn?: number) {
-  const block = document.querySelector<HTMLElement>(`.turn-block[data-turn="${turn}"]`);
-  block?.focus({ preventScroll: true });
-  block?.scrollIntoView({ block: 'center', inline: 'center' });
-}
-
-/** Turns from left to right, with the verdict, the calls and the usage of each one. */
 function TurnMap({ run, selected, onOpen }: { run: Run; selected?: number; onOpen: OpenTurn }) {
   const { token } = theme.useToken();
   const colors = useOutcomeColors();
@@ -39,11 +30,7 @@ function TurnMap({ run, selected, onOpen }: { run: Run; selected?: number; onOpe
   const usage = USAGE.map((row) => ({
     ...row,
     values: run.turns.map(({ usage: used }) =>
-      !used
-        ? null
-        : row.key === 'tokens'
-          ? used.inputTokens + used.outputTokens
-          : used[row.key],
+      !used ? null : row.key === 'tokens' ? used.inputTokens + used.outputTokens : used[row.key],
     ),
   }));
   return (
@@ -200,103 +187,29 @@ function TurnMap({ run, selected, onOpen }: { run: Run; selected?: number; onOpe
   );
 }
 
-const EXPLANATION = {
-  pass: 'Every turn of this run passed',
-  review: 'At least one turn needs review, so this run does not count as passed',
-  fail: 'At least one turn failed',
-  pending: 'This run has no outcome yet',
-  cancelled: 'This run was cancelled before it had an outcome',
-};
-
 export function RunOverview({
   run,
   billing,
-  resultVersion,
   selected,
   onOpen,
-  onResult,
 }: {
   run: Run;
   billing?: Billing;
-  /** The current version of the configurable result, when there is one. */
-  resultVersion?: number;
   selected?: number;
   onOpen: OpenTurn;
-  onResult: () => void;
 }) {
-  const { token } = theme.useToken();
-  const outcome = outcomeOf(run);
   const calls = run.turns.flatMap((turn) => turn.calls);
   const hosted = calls.filter((call) => call.control).length;
-  const issues = run.turns
-    .filter((turn) => ['fail', 'review'].includes(verdictOf(turn)))
-    .sort((a, b) => Number(verdictOf(b) === 'fail') - Number(verdictOf(a) === 'fail'));
   return (
-    <Card style={{ marginBottom: 12 }}>
-      <div style={{ display: 'grid', gap: 14, padding: 6 }}>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px 16px',
-          }}
-        >
-          <Space size={10} wrap>
-            <OutcomeTag outcome={outcome} />
-            <Text strong>{EXPLANATION[outcome]}</Text>
-          </Space>
-          <Space size={12} wrap>
-            {run.turns.length > 0 && (
-              <>
-                <VerdictSummary count={countVerdicts([run])} />
-                <Text type="secondary">
-                  {calls.length} tool {calls.length === 1 ? 'call' : 'calls'}
-                  {hosted > 0 && `, ${hosted} resolved by the host`}
-                </Text>
-              </>
-            )}
-            {resultVersion !== undefined && (
-              <Button size="small" onClick={onResult}>
-                See result, version {resultVersion}
-              </Button>
-            )}
-          </Space>
-        </div>
-
-        {run.turns.length > 0 && <TurnMap run={run} selected={selected} onOpen={onOpen} />}
-
-        {issues.length > 0 && (
-          <div>
-            {issues.slice(0, ISSUES).map((turn) => (
-              <div
-                key={turn.id}
-                className="issue-row"
-                style={{ borderColor: token.colorBorderSecondary }}
-              >
-                <Space size={8} wrap>
-                  <VerdictTag verdict={verdictOf(turn)} />
-                  <button
-                    type="button"
-                    className="plain-button link mark-link"
-                    onClick={() => onOpen(turn.seq)}
-                  >
-                    Open turn {turn.seq} →
-                  </button>
-                </Space>
-                <div className="clamp">{turn.decision.observation}</div>
-              </div>
-            ))}
-          </div>
-        )}
-        {issues.length > ISSUES && (
+    <Card>
+      <div style={{ display: 'grid', gap: 14 }}>
+        <Space wrap>
+          <VerdictSummary count={countVerdicts([run])} />
           <Text type="secondary">
-            {issues.length - ISSUES} more {issues.length - ISSUES === 1 ? 'turn' : 'turns'} did not
-            pass. Select them in the map.
+            {calls.length} tool calls · {hosted} resolved by the host
           </Text>
-        )}
-
+        </Space>
+        {run.turns.length > 0 && <TurnMap run={run} selected={selected} onOpen={onOpen} />}
         {hasBilling(billing) ? (
           <UsageSummary billing={billing} />
         ) : (

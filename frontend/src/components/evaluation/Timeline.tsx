@@ -3,7 +3,11 @@ import { InitialInput } from './InitialInput';
 import { ContextDetail } from './ContextComparison';
 import { evidencePath, resolveEvidence, sameOutput } from '../../lib/evidence';
 import { useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
+import { Button, Select } from 'antd';
+import { decisiveTurn } from '../../lib/runBrief';
+import { verdictOf, compactionEvent } from '../../lib/visual';
+import { OutcomeIcon, verdictLabel } from './Verdicts';
 import { Popover, Space, Tag, Typography, theme } from 'antd';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -298,7 +302,7 @@ function TurnEntries({
         extra={
           onBack && (
             <button type="button" className="plain-button link mark-link" onClick={onBack}>
-              Back to the map of turns
+              Back to turn list
             </button>
           )
         }
@@ -336,23 +340,63 @@ export function Timeline({
   run,
   item,
   dataset,
-  target,
-  historyStep,
-  onBack,
 }: {
   run: Run;
   item?: Dataset['cases'][number];
   dataset?: Dataset;
-  target?: TimelineTarget;
-  historyStep?: number;
-  onBack?: () => void;
 }) {
   const { token } = theme.useToken();
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const history = run.host?.initialContext;
+  const historyStep = Number(params.get('history')) || undefined;
+  const showHistory = !!history?.[historyStep - 1];
+  const all = params.get('all') === '1';
+  const target: TimelineTarget = {
+    turn: Number(params.get('turn')),
+    call: params.get('call') ?? undefined,
+    request: location.key,
+  };
+  const nav = useRef<HTMLElement>(null);
+  const onBack = () => {
+    const list = nav.current?.querySelector<HTMLElement>('[aria-current=step]');
+    (list?.offsetWidth ? list : nav.current?.querySelector('input'))?.focus();
+  };
   const element = useRef<HTMLDivElement>(null);
   const seen = useRef<string>(undefined);
-  const turn = run.turns.find((item) => item.seq === target?.turn);
+  const turn = run.turns.find((item) => item.seq === target.turn);
   const call = turn?.calls.find((item) => item.id === target?.call);
-  const request = turn && target.request;
+  const request = !showHistory && turn && target.request;
+  const historyOnly = !!history?.length && !run.turns.length;
+  const active = showHistory ? undefined : (turn ?? decisiveTurn(run) ?? run.turns.at(-1));
+  const choices = [
+    ...(history?.length
+      ? [{ value: 'history', label: 'History before turn 1', item: undefined }]
+      : []),
+    ...run.turns.map((item) => ({
+      value: String(item.seq),
+      item,
+      label: [
+        compactionEvent(item)?.title,
+        item.calls.map((c) => c.tool).join(', ') || (item.final ? 'Final answer' : 'Message'),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    })),
+  ];
+  const selected = showHistory || historyOnly ? 'history' : String(active?.seq);
+  const index = choices.findIndex((c) => c.value === selected);
+  const query = (value: string, full = all) => {
+    const params = new URLSearchParams(value === 'history' ? { history: '1' } : { turn: value });
+    if (full) params.set('all', '1');
+    return params;
+  };
+  const go = (value: string) => setParams(query(value), { replace: true });
+  useEffect(() => {
+    const list = nav.current?.querySelector<HTMLElement>('.turn-list');
+    const current = list?.querySelector<HTMLElement>('[aria-current=step]');
+    if (current) list.scrollTop = current.offsetTop - list.clientHeight / 2;
+  }, [selected]);
   const loaded = dataset !== undefined;
 
   useEffect(() => {
@@ -380,34 +424,109 @@ export function Timeline({
       : { style };
 
   return (
-    <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
-      {item && dataset && (
-        <Entry icon={faRightToBracket} title={<Text strong>Initial input</Text>}>
-          <InitialInput key={run.id} item={item} datasetId={dataset.id} />
-        </Entry>
-      )}
-      <InitialContext run={run} selected={historyStep} loaded={loaded} />
-      {run.turns.map((item, index) => (
-        <section
-          key={item.id}
-          aria-label={`Turn ${item.seq}`}
-          {...mark(item === turn && !call, {
-            display: 'grid',
-            gap: 12,
-            paddingTop: 16,
-            borderTop: `1px solid ${token.colorBorderSecondary}`,
-          })}
-        >
-          <TurnEntries
-            turn={item}
-            next={run.turns[index + 1]?.seq}
-            dataset={dataset}
-            onBack={item === turn ? onBack : undefined}
-            callRef={(id) => mark(item === turn && id === call?.id, { display: 'grid', gap: 12 })}
-          />
-        </section>
-      ))}
-      {!run.turns.length && <Text type="secondary">The assistant has not answered yet</Text>}
-    </div>
+    <section className="run-events" aria-label="What happened">
+      <div className="events-heading">
+        <h2>What happened</h2>
+        {choices.length > 0 && (
+          <Space>
+            <Link className="link" replace to={'?' + query(selected, !all)}>
+              {all ? 'Show one turn' : 'Show all turns'}
+            </Link>
+            <Button
+              size="small"
+              aria-label="Previous turn"
+              disabled={index <= 0}
+              onClick={() => go(choices[index - 1].value)}
+            >
+              ‹
+            </Button>
+            <Button
+              size="small"
+              aria-label="Next turn"
+              disabled={index < 0 || index >= choices.length - 1}
+              onClick={() => go(choices[index + 1].value)}
+            >
+              ›
+            </Button>
+          </Space>
+        )}
+      </div>
+      <div className={choices.length ? 'turn-layout' : ''}>
+        {choices.length > 0 && (
+          <nav ref={nav} aria-label="Turns" className="turn-choices">
+            <div className="turn-list">
+              {choices.map(({ item, value, label }) => {
+                const verdict = item ? verdictOf(item) : undefined;
+                const description = item
+                  ? item.seq + '. ' + label + ' · ' + verdictLabel(verdict)
+                  : label;
+                return (
+                  <Link
+                    key={value}
+                    replace
+                    to={'?' + query(value)}
+                    aria-current={value === selected ? 'step' : undefined}
+                    aria-label={description}
+                    title={description}
+                  >
+                    {item && <span>{item.seq}</span>}
+                    <span className="turn-name">{label}</span>
+                    {item && <OutcomeIcon size={13} outcome={verdict} />}
+                  </Link>
+                );
+              })}
+            </div>
+            <Select
+              className="turn-select"
+              aria-label="Turn"
+              value={selected}
+              onChange={go}
+              options={choices.map(({ item, label, value }) => ({
+                value,
+                label: item
+                  ? item.seq + '. ' + label + ' · ' + verdictLabel(verdictOf(item))
+                  : label,
+              }))}
+            />
+          </nav>
+        )}
+        <div className="turn-content">
+          {all && item && dataset && (
+            <Entry icon={faRightToBracket} title={<Text strong>Initial input</Text>}>
+              <InitialInput key={run.id} item={item} datasetId={dataset.id} />
+            </Entry>
+          )}
+          {(all || showHistory || historyOnly) && (
+            <InitialContext run={run} selected={historyStep} loaded={loaded} />
+          )}
+          {run.turns.map(
+            (item, index) =>
+              (all || item === active) && (
+                <section
+                  key={item.id}
+                  aria-label={`Turn ${item.seq}`}
+                  {...mark(item === turn && !call, {
+                    display: 'grid',
+                    gap: 12,
+                    paddingTop: 16,
+                    borderTop: `1px solid ${token.colorBorderSecondary}`,
+                  })}
+                >
+                  <TurnEntries
+                    turn={item}
+                    next={run.turns[index + 1]?.seq}
+                    dataset={dataset}
+                    onBack={item === active ? onBack : undefined}
+                    callRef={(id) =>
+                      mark(item === turn && id === call?.id, { display: 'grid', gap: 12 })
+                    }
+                  />
+                </section>
+              ),
+          )}
+          {!run.turns.length && <Text type="secondary">The assistant has not answered yet</Text>}
+        </div>
+      </div>
+    </section>
   );
 }

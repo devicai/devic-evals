@@ -1,5 +1,5 @@
 import { generation } from '../generate-input';
-import { inputSource, inputPreview } from '../initial-input';
+import { caseBrief, inputSource, inputPreview } from '../initial-input';
 import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
 import { projectSchema, goalsSchema, archiveSchema, membershipSchema } from '../projects';
 import { variantsSchema, contextReportSchema } from '../context-variants';
@@ -192,6 +192,7 @@ export const tools = [
           id,
           input: z.unknown(),
           inputSource: inputSource.optional(),
+          ...caseBrief,
           inputPreview: inputPreview.optional(),
           plan: z.unknown(),
           referenceIds: z.array(id),

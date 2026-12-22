@@ -42,3 +42,11 @@ test('generation is opt-in', async () => {
     /disabled/,
   );
 });
+
+test('case expectations use distinct ids and non-empty labels', () => {
+  const point = { id: 'one', text: 'Read before writing' };
+  expect(() => freeze({ ...base, title: ' ' })).toThrow();
+  for (const expectations of [[point, point], [{ ...point, text: ' ' }], [null], 'bad']) {
+    expect(() => freeze({ ...base, expectations })).toThrow();
+  }
+});

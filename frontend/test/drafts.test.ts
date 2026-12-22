@@ -161,3 +161,13 @@ test('preserves original and generated inputs independently of supporting eviden
     assert.ok(datasetProblems({ ...d, cases: [{ ...d.cases[0], inputSource }] }).length);
   }
 });
+
+test('case titles and unique expectations survive editing and JSON import', () => {
+  const point = { id: 'check', text: 'Read the order first' };
+  const data = { ...dataset, cases: [{ ...dataset.cases[0], title: 'Order', expectations: [point] }] };
+  assert.deepEqual(datasetProblems(data), []);
+  assert.deepEqual(toDataset(fromDataset(data)), data);
+  for (const expectations of [[point, point], [null], {}, [{ ...point, text: ' ' }]]) {
+    assert.ok(datasetProblems({ ...data, cases: [{ ...data.cases[0], expectations }] }).length);
+  }
+});

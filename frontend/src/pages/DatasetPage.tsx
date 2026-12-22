@@ -78,7 +78,12 @@ function DatasetPage() {
                       columns={[
                         {
                           title: 'Case',
-                          dataIndex: 'id',
+                          render: (_, item) => (
+                            <>
+                              {item.title && <div><strong>{item.title}</strong></div>}
+                              {item.id}
+                            </>
+                          ),
                           width: 180,
                           onCell: () => ({ style: { verticalAlign: 'top' } }),
                         },
@@ -97,11 +102,16 @@ function DatasetPage() {
                           title: 'Plan for the supervisor',
                           onCell: () => ({ style: { verticalAlign: 'top' } }),
                           render: (_, item) => (
-                            <JsonView
-                              value={item.plan}
-                              label={`Plan of ${item.id}`}
-                              maxHeight={200}
-                            />
+                            <>
+                              {item.expectations?.map((point) => (
+                                <p key={point.id}><b>{point.id}</b> · {point.text}</p>
+                              ))}
+                              <JsonView
+                                value={item.plan}
+                                label={`Plan of ${item.id}`}
+                                maxHeight={200}
+                              />
+                            </>
                           ),
                         },
                         {

@@ -164,6 +164,9 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                   <Form.Item label="ID" name={[field.name, 'id']} rules={idRules}>
                     <Input placeholder="late-order" />
                   </Form.Item>
+                  <Form.Item label="Case title (optional)" name={[field.name, 'title']}>
+                    <Input maxLength={256} placeholder="Find the order before issuing a refund" />
+                  </Form.Item>
                   <Form.Item
                     label="Input"
                     name={[field.name, 'input']}
@@ -209,6 +212,58 @@ export function DatasetFields({ form }: { form: FormInstance<DatasetDraft> }) {
                   >
                     <ValueInput label="Plan for the supervisor" />
                   </Form.Item>
+                  <Form.List
+                    name={[field.name, 'expectations']}
+                    rules={[
+                      {
+                        validator: async (_, points = []) => {
+                          const ids = points.map((point) => point?.id);
+                          if (new Set(ids).size !== ids.length)
+                            throw new Error('Use different expectation IDs');
+                        },
+                      },
+                    ]}
+                  >
+                    {(points, actions, { errors }) => (
+                      <div style={{ marginBottom: 18 }}>
+                        {points.map((point) => (
+                          <div
+                            key={point.key}
+                            style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}
+                          >
+                            <Form.Item
+                              label="Expectation ID"
+                              name={[point.name, 'id']}
+                              rules={idRules}
+                            >
+                              <Input placeholder="lookup" />
+                            </Form.Item>
+                            <Form.Item
+                              label="Expected behavior"
+                              style={{ flex: '1 1 200px' }}
+                              name={[point.name, 'text']}
+                              rules={[{ required: true, whitespace: true }]}
+                            >
+                              <Input.TextArea autoSize maxLength={32000} />
+                            </Form.Item>
+                            <Button type="text" onClick={() => actions.remove(point.name)}>
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                        <Button type="dashed" onClick={() => actions.add({})}>
+                          + Add expectation
+                        </Button>
+                        <Form.ErrorList errors={errors} />
+                        {points.length > 0 && (
+                          <p>
+                            Include assessments in the run result schema to grade each expectation
+                            by ID.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </Form.List>
                   <Form.Item
                     label="References"
                     name={[field.name, 'referenceIds']}
