@@ -7,6 +7,7 @@ const text = z.string().min(1).max(16000).regex(/\S/);
 const off = z.strictObject({ enabled: z.literal(false) });
 export const variantSchema = z.strictObject({
   id: identifier,
+  promptAppend: text.optional(),
   compaction: z
     .union([
       off,

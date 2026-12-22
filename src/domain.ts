@@ -162,6 +162,7 @@ export interface Experiment extends Plan {
   resultEvent?: string;
   supervisorUsage: {
     eventId: string;
+    provider?: string;
     model: string;
     latencyMs: number;
     usage: unknown;

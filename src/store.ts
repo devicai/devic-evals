@@ -1,3 +1,4 @@
+import { billing } from './billing';
 import {
   Injectable,
   NotFoundException,
@@ -211,9 +212,18 @@ export class Store {
         name: x.name,
         createdAt: x.createdAt,
         ...(kind === 'datasets'
-          ? { cases: x.cases.length, references: x.references.length }
+          ? {
+              cases: x.cases.length,
+              references: x.references.length,
+              origins: [
+                ...new Set((x as Dataset).cases.map((c) => c.inputSource?.kind ?? 'unknown')),
+              ],
+            }
           : {
               mode: x.mode,
+              runs: x.runs.length,
+              completed: (x as Experiment).runs.filter((r) => r.status === 'completed').length,
+              costUsd: billing(x).combined.costUsd,
               status: x.status,
               models: x.models,
               ...(x.contextVariants

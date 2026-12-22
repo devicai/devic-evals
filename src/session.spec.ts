@@ -1,3 +1,4 @@
+import { externalResponse } from './billing';
 import { dataset, experiment, turn, balance, checkValue } from './domain';
 import { cancel, claim, lease, pending, respond, revise, output, view } from './session';
 import { launchId } from './store';
@@ -277,4 +278,40 @@ test('historical tools distinguish unknown from no tools and reject invalid cata
     { availableTools: [{ name: 'a' }, { name: 'a' }] },
   ])
     expect(() => freeze(bad)).toThrow();
+});
+
+test('attribute supervisor inference to one provider and compare prompt additions', () => {
+  const request = {
+    ...plan,
+    contextVariants: [{ id: 'base' }, { id: 'today', promptAppend: 'Verify the date.' }],
+  };
+  const e = experiment(request, d, 'trial');
+  expect(e.runs).toHaveLength(4);
+  expect(() =>
+    experiment({ ...request, contextVariants: [{ id: 'empty', promptAppend: ' ' }] }, d, 'bad'),
+  ).toThrow();
+  const t = turn(e.runs[0], message);
+  const response = {
+    ...decision,
+    supervisor: { provider: 'local', model: 'small' },
+    supervisorUsage: {
+      inputTokens: 9,
+      cachedTokens: 2,
+      outputTokens: 1,
+      costUsd: 0.1,
+      latencyMs: 5,
+    },
+  };
+  externalResponse(e, t.eventId, response, 'judge');
+  externalResponse(e, t.eventId, response, 'judge');
+  expect(e.supervisorUsage).toHaveLength(1);
+  expect(e.supervisorUsage[0]).toMatchObject(response.supervisor);
+  expect(() =>
+    externalResponse(
+      e,
+      t.eventId,
+      { ...response, supervisor: { provider: 'local', model: 'other' } },
+      'judge',
+    ),
+  ).toThrow();
 });

@@ -492,3 +492,9 @@ A pinned key supplies the tenant when the header is absent. A conflicting header
 The default extension name follows Operator and ShellPilot, `clientUID`. A host using `clientUId` can set that exact spelling in both `extensions.properties[].name` and each credential's `scope`. Keep the same name for existing data. The name is part of the stored identity. The optional CLI header variable is `EVALS_EXTENSION_HEADERS`.
 
 `GET /session` returns the resolved `scope`, `roles`, `authenticated`, `mcpEnabled` and `internalEnabled`. The auth flag indicates whether key authentication is enabled. No credentials are returned. The [MCP profile API](MCP.md) uses the same scope as datasets and experiments. HTTP discovery is available under `/api/v1/docs-json`.
+
+### Prompt comparisons and supervisor attribution
+
+Use `contextVariants: [{"id":"baseline"},{"id":"candidate","promptAppend":"Verify the source before saving."}]` with a host that supports prompt additions. The host appends the instruction to the evaluated agent's developer message for that run only and echoes the complete variant at startup. Existing hosts that cannot apply a variant must reject it. The limit is 16,000 characters.
+
+An external supervisor can send `supervisor: {"provider":"example","model":"judge"}` alongside `supervisorUsage` in an event response. Both fields are immutable on retry. Experiment list entries include run counts (`runs`, `completed`) and combined `costUsd` (null when incomplete). Dataset lists include `origins` derived from case input provenance.
