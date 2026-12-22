@@ -1,3 +1,4 @@
+import { generateInput } from './generate-input';
 import {
   bindTarget,
   draft,
@@ -11,7 +12,7 @@ import {
   replayPages,
   type BoundRun,
 } from './catalog';
-import { setupSchema } from './agent-setup';
+import { setupSchema, initialContextSchema } from './agent-setup';
 import {
   archiveSchema,
   goalsSchema,
@@ -19,6 +20,7 @@ import {
   projectSchema,
   goalReport,
 } from './projects';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
 import { Actor, Role } from './access';
@@ -62,6 +64,7 @@ export const permissions = {
   draft: ['author'],
   queryCatalog: ['author', 'reader', 'supervisor'],
   hostCatalog: ['host'],
+  generateInput: ['author', 'supervisor'],
   createDataset: ['author'],
   datasets: ['author', 'reader'],
   dataset: ['author', 'reader'],
@@ -217,6 +220,9 @@ export class Evaluations {
     assert(experimentId === undefined, 'experimentId is only used for runs');
     return this.db.edit(kind, a.scope, id, change);
   }
+  generateInput(body: unknown) {
+    return generateInput(this.cfg.supervisor, body);
+  }
   async createDataset(a: Actor, body: unknown) {
     const d = dataset(body);
     if (d.projectId) await this.activeProject(a, d.projectId);
@@ -309,15 +315,27 @@ export class Evaluations {
     const visible = e.runs.filter((r) => includeArchived === 'true' || !r.archivedAt);
     const data = visible
       .slice(+offset, +offset + +limit)
-      .map(({ id, caseId, model, reasoningEffort, repetition, status, archivedAt }) => ({
-        id,
-        caseId,
-        model,
-        reasoningEffort,
-        repetition,
-        status,
-        archivedAt,
-      }));
+      .map(
+        ({
+          id,
+          caseId,
+          model,
+          reasoningEffort,
+          contextVariantId,
+          repetition,
+          status,
+          archivedAt,
+        }) => ({
+          id,
+          caseId,
+          model,
+          reasoningEffort,
+          contextVariantId,
+          repetition,
+          status,
+          archivedAt,
+        }),
+      );
     return {
       data,
       pagination: {
@@ -355,6 +373,9 @@ export class Evaluations {
     const d = await this.db.getDataset(a.scope, e.datasetId);
     return {
       input: context(e, d, r).input,
+      ...(r.contextVariantId
+        ? { contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId) }
+        : {}),
       model: r.model,
       ...(r.reasoningEffort ? { reasoningEffort: r.reasoningEffort } : {}),
       ...(e.catalog ? { catalog: e.catalog } : {}),
@@ -363,7 +384,11 @@ export class Evaluations {
   // Bind once, under the same optimistic lock as turn submission. The host
   // supplies a random capability per invocation, never exposed in the trace.
   start(a: Actor, id: string, run: string, body: unknown, key: string) {
-    fields(body, 'executionId kind target provider model finalTool setup');
+    fields(body, 'executionId kind target provider model finalTool setup initialContext');
+    const initialContext =
+      body.initialContext === undefined
+        ? undefined
+        : parse(initialContextSchema, body.initialContext, 'initial context');
     const setup = body.setup === undefined ? undefined : parse(setupSchema, body.setup);
     const { executionId, kind, target, provider, model, finalTool } = body;
     assert(
@@ -390,7 +415,14 @@ export class Evaluations {
           'Initial tool outside run subset',
         );
       }
-      if (r.reasoningEffort && r.model !== 'original')
+      conflict(
+        isDeepStrictEqual(
+          setup?.contextVariant,
+          e.contextVariants?.find((v) => v.id === r.contextVariantId),
+        ),
+        'Host did not acknowledge the requested context variant',
+      );
+      if ((r.reasoningEffort || r.contextVariantId) && r.model !== 'original')
         conflict(model === r.model, 'Host did not apply the requested model');
       if (r.reasoningEffort && r.reasoningEffort !== 'inherit') {
         conflict(
@@ -402,6 +434,7 @@ export class Evaluations {
       if (setup && setupId) (e.agentSetups ??= {})[setupId] = setup;
       r.host = {
         ...(setupId ? { setupId } : {}),
+        ...(initialContext !== undefined ? { initialContext } : {}),
         executionId,
         kind,
         target,
@@ -412,6 +445,32 @@ export class Evaluations {
         startedAt: now(),
       };
       return { started: true };
+    });
+  }
+
+  // The host that reserved a legacy run can attest to missing history once.
+  // Never replace a start-time declaration, including an explicit empty history.
+  recoverInitialContext(a: Actor, id: string, run: string, body: unknown, key: string) {
+    fields(body, 'initialContext');
+    const history = parse(initialContextSchema, body.initialContext, 'initial context');
+    return this.db.change(a.scope, id, (e) => {
+      const r = findRun(e, run);
+      if (!r.host || !key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest)
+        throw new ForbiddenException('Reserved for another host');
+      conflict(
+        e.status === 'completed' && r.status === 'completed',
+        'Only completed experiments support history recovery',
+      );
+      if (r.host.initialContext !== undefined) {
+        conflict(
+          !!r.host.contextRecoveredAt && isDeepStrictEqual(history, r.host.initialContext),
+          'Initial context already declared',
+        );
+      } else {
+        r.host.initialContext = history;
+        r.host.contextRecoveredAt = now();
+      }
+      return { contextRecoveredAt: r.host.contextRecoveredAt };
     });
   }
 
@@ -427,6 +486,11 @@ export class Evaluations {
         );
       if (r.host && (!key || createHash('sha256').update(key).digest('hex') !== r.host.keyDigest))
         throw new ForbiddenException('Reserved for another host');
+      if (r.contextVariantId)
+        conflict(
+          !!r.host?.setupId && !!(body as { contextReport?: unknown })?.contextReport,
+          'Start the context variant and report each turn',
+        );
       const t = turn(r, body);
       if (t.catalogId) conflict(t.catalogId === e.catalog?.id, 'Different catalog version');
       if (e.catalogSnapshot && r.toolSubset) {
@@ -512,6 +576,7 @@ export class Evaluations {
       status,
       results,
       balance,
+      contextVariants: e.contextVariants,
       billing: usage,
       goals: e.goals,
       ...goalReport(e, usage.combined.costUsd),

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { Experiment, Run, object, validateUsage, conflict } from './domain';
+import { Experiment, Run, object, validateUsage, conflict, fields, string, assert } from './domain';
 import { respond } from './session';
 
 function count(n: unknown) {
@@ -28,16 +28,29 @@ export function providerCost(
 }
 
 export function externalResponse(e: Experiment, id: string, body: unknown, author: string) {
-  const { supervisorUsage, ...payload } = object(body) ? body : {};
+  const { supervisorUsage, supervisor, ...payload } = object(body) ? body : {};
   if (supervisorUsage !== undefined) validateUsage(supervisorUsage);
+  if (supervisor !== undefined) {
+    fields(supervisor, 'provider model');
+    assert(
+      supervisorUsage && string(supervisor.model) && string(supervisor.provider),
+      'Invalid supervisor',
+    );
+  }
   const result = respond(e, id, payload, author);
   if (result.status === 'duplicate') {
     const previous = e.supervisorUsage.find((x) => x.eventId === id);
-    conflict(isDeepStrictEqual(previous?.usage, supervisorUsage), 'Cannot change reported usage');
+    conflict(
+      previous?.provider === supervisor?.provider &&
+        (previous?.model ?? 'external') === (supervisor?.model ?? 'external') &&
+        isDeepStrictEqual(previous?.usage, supervisorUsage),
+      'Cannot change reported usage',
+    );
   } else if (supervisorUsage) {
     e.supervisorUsage.push({
       eventId: id,
-      model: 'external',
+      model: supervisor ? String(supervisor.model) : 'external',
+      ...(supervisor && { provider: String(supervisor.provider) }),
       latencyMs: supervisorUsage.latencyMs,
       costUsd: supervisorUsage.costUsd,
       usage: supervisorUsage,

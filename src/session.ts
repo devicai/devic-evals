@@ -40,8 +40,13 @@ export function context(e: Experiment, d: Dataset, r: Run) {
   const c = d.cases.find((x) => x.id === r.caseId)!;
   return {
     run: publicRun(r, e),
+    contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId),
     ...(r.host?.setupId ? { agentSetup: e.agentSetups?.[r.host.setupId] } : {}),
     input: c.input,
+    ...(c.inputSource && { inputSource: c.inputSource }),
+    ...(c.inputPreview && { inputPreview: c.inputPreview }),
+    ...(c.title && { title: c.title }),
+    ...(c.expectations && { expectations: c.expectations }),
     plan: c.plan,
     referenceIds: c.referenceIds,
     catalog: e.catalog,

@@ -1,0 +1,16 @@
+{
+  "text": "/answer",
+  "calls": "/actions",
+  "call": { "id": "/key", "tool": "/operation", "args": "/params" },
+  "contextReport": {
+    "beforeTokens": "/memory/before",
+    "afterTokens": "/memory/after",
+    "offloadedMessages": "/memory/removed",
+    "compaction": {
+      "status": "/memory/status",
+      "model": "/memory/writer",
+      "preview": "/memory/summary",
+      "usage": "/memory/usage"
+    }
+  }
+}

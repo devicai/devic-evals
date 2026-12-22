@@ -1,5 +1,8 @@
+import { generation } from '../generate-input';
+import { caseBrief, inputSource, inputPreview } from '../initial-input';
 import { draftSchema, catalogQuery, control, catalogPlan, subsetSchema } from '../catalog';
 import { projectSchema, goalsSchema, archiveSchema, membershipSchema } from '../projects';
+import { variantsSchema, contextReportSchema } from '../context-variants';
 import { effort } from '../agent-setup';
 import { z } from 'zod/v4';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -169,15 +172,31 @@ export const tools = [
     (s, a, p) => s.dataset(a, p.datasetId),
   ),
   tool(
+    'generateInput',
+    'generate_input',
+    'Spend a supervisor inference to draft one synthetic initial user input. Review before freezing. Use only sanitized examples.',
+    true,
+    generation,
+    (s, _a, p) => s.generateInput(p),
+  ),
+  tool(
     'createDataset',
     'create_dataset',
-    'Freeze cases and authorized reference runs. Include the historical system prompt and complete offered tool catalog when recorded.',
+    'Freeze full case inputs. Set inputSource to {kind:reference, referenceId} for verbatim inputs or {kind:synthetic, generator} for supervisor variations. inputPreview is display only. Include the historical system prompt and complete offered tool catalog when recorded.',
     true,
     {
       name: id,
       projectId: id.optional(),
       cases: z.array(
-        z.strictObject({ id, input: z.unknown(), plan: z.unknown(), referenceIds: z.array(id) }),
+        z.strictObject({
+          id,
+          input: z.unknown(),
+          inputSource: inputSource.optional(),
+          ...caseBrief,
+          inputPreview: inputPreview.optional(),
+          plan: z.unknown(),
+          referenceIds: z.array(id),
+        }),
       ),
       references: z.array(
         z.strictObject({
@@ -258,6 +277,11 @@ export const tools = [
       draftId: id.optional(),
       toolSubsets: subsetSchema.optional(),
       models: z.array(id),
+      contextVariants: variantsSchema
+        .optional()
+        .describe(
+          'Cross named context variants with each model and effort. Omitted policies inherit host defaults. The first variant is the baseline.',
+        ),
       reasoningEfforts: z
         .array(effort)
         .min(1)
@@ -280,6 +304,8 @@ export const tools = [
             'savingsPct',
             'tokens',
             'latencyP95Ms',
+            'compactions',
+            'offloadTurns',
             'resultRate',
           ]),
           op: z.enum(['>=', '<=', '==', '!=', '>', '<']),
@@ -287,6 +313,7 @@ export const tools = [
           severity: z.enum(['warn', 'block']).optional(),
           model: id.optional(),
           reasoningEffort: effort.optional(),
+          contextVariantId: id.optional(),
           caseId: id.optional(),
           path: id.optional(),
         }),
@@ -326,6 +353,7 @@ export const tools = [
     {
       ...run,
       turn: z.strictObject({
+        contextReport: contextReportSchema.optional(),
         catalogId: id.optional(),
         visibleTools: z.array(id).optional(),
         id,

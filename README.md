@@ -6,6 +6,10 @@ Run an agent in its usual runtime and give it simulated tool responses. An exter
 
 Devic Evals runs independently of Devic. [Start a local instance](#try-a-complete-experiment) or connect to a running instance with the [local CLI](#install-the-cli-from-source) or [HTTP API](#use-the-http-api-directly).
 
+## Initial user messages
+
+Store the complete message in each case. The dataset and the run timeline show its origin, an optional preview and a link to the original reference. Choose **Show full input** for long messages. An external supervisor can write a synthetic question directly. With an internal supervisor configured, **Generate synthetic input** in the case editor creates a draft for review. Freeze it once to compare models on the same input. See [input sources and generation](API.md#initial-user-messages).
+
 ## Try a complete experiment
 
 You need Docker Compose and Node 24. From the repository root, run these commands in one shell.
@@ -76,6 +80,35 @@ See the [REST contract](API.md) or [local Swagger UI](http://127.0.0.1:3100/api/
 
 Use **Projects** to group datasets and experiments by agent or assistant. Set defaults for cost, pass rate, time between messages, run duration and tokens. Review the measured values in the experiment summary. The synthetic `examples/reasoning-effort.mjs` example includes one missed goal. The **Show archived** filter restores visibility without changing the historical sample. See [projects and goals](API.md#projects-goals-and-archiving) for exact semantics.
 
+## Compare compaction and context offload
+
+In **New experiment**, choose **Compare context settings** or add
+[context variants](API.md#context-variants) to a launch request. Compare the
+same cases with different summary models, prompts, output formats, token
+thresholds and recent history windows. A compatible host applies the settings.
+Check activation and compaction charges in **Context management** and open
+each turn for checkpoint and replacement previews.
+
+With the local API running and the environment above configured, run
+`node examples/context-variants.mjs` to create a synthetic project with four
+policies. The example scripts all metrics and one lost identifier so you can
+review a regression without calling a model.
+
+## Bring your own traces
+
+Convert [LangChain messages, OpenTraces sessions or custom JSON](cli/README.md#local-run-adapters)
+locally with Node 24. From the repository root, try the synthetic example.
+
+```bash
+node cli/bin/devic-evals.js adapt dataset --from langchain --name Books \
+  < examples/traces/langchain.json > draft.json
+```
+
+Review and complete the case plans before freezing the dataset. For live runs,
+the same CLI converts assistant turns and simulated tool replies in both
+directions. Your host applies context policies and supplies measurements.
+No framework SDK, Devic account or network is required for conversion.
+
 ## How to integrate a host
 
 1. Have an authoring agent inspect authorized historical executions in the source system. Record coverage, gaps, replay suitability, input, prompt, tools, event dependencies, expectations and relevant reference IDs in each case. The agent determines evidence sufficiency. The API checks that references exist.
@@ -128,7 +161,7 @@ node test/compose.mjs
 - Demo credentials have every role. In shared environments separate author, host, supervisor and reader keys. Keep privileged adapter keys server-side. Authenticate users at your gateway and inject only the roles and client scope they hold. See [frontend hosting](frontend/README.md#host-the-build).
 - Only trusted authors should submit schemas and datasets. Store approved data only. References, arguments and results are stored as supplied and may be visible to readers. Restrict access to MongoDB and configure retention and encryption in your infrastructure.
 - For tenancy configure [extension headers and key scopes](API.md#access-and-tenancy). Tenant identity must come from an authenticated adapter.
-- The prototype supports 500 runs per experiment, 2 MiB per JSON request and a 12 MiB stored snapshot per dataset or experiment. Split large experiments. Internal model context limits may be smaller. The internal scheduler processes requests serially per service instance.
+- The prototype supports 500 runs per experiment, 12 MiB per dataset or MCP request, 2 MiB for other JSON requests and 12 MiB per stored dataset or experiment including metadata. Split large experiments. Internal model context limits may be smaller. The internal scheduler processes requests serially per service instance.
 - External supervision and result revisions use the API, CLI or MCP. The service has no production connector, live tool dispatcher or automatic prompt deployment.
 
 ## License

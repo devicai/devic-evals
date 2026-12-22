@@ -1,15 +1,18 @@
+import { adapt } from './adapt.js';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { CliError, readConfig, request, usageError } from './client.js';
 
 export const HELP = `devic-evals: supervise a Devic Evals experiment from any coding agent
 
 Usage
+  devic-evals adapt --help                       Local dataset, turn, replies and transcript adapters
   devic-evals draft <idempotencyKey>             < draft.json
   devic-evals catalog summary <experimentId> [--run <id>]
   devic-evals catalog search <experimentId> --query <text> [--page 1] [--limit 5] [--run <id>]
   devic-evals catalog describe <experimentId> <name> [more names...] [--run <id>]
   devic-evals catalog state <experimentId> --run <id> --turn <n> [--reference <id>]
   devic-evals catalog replay <experimentId> --run <id> --turn <n> [--reference <id>]
+  devic-evals generate-input                   < instructions.json
   devic-evals freeze                            < dataset.json
   devic-evals list <projects|datasets|experiments> [--project <id>] [--include-archived] [--offset N] [--limit N]
   devic-evals list runs --experiment <id> [--include-archived] [--offset N] [--limit N]
@@ -47,7 +50,15 @@ Input and output
              same key and draftId. Alternatively supply catalog at launch.
   catalog    Each experiment owns one catalog. Pass --run to inspect its subset.
              A supervisor-only key needs --run and EVALS_LEASE_ID.
-  freeze     Each reference can include systemPrompt and availableTools
+  generate-input  Ask the internal supervisor for {input,inputSource,usage,costUsd}
+             using {instructions,examples?}. One paid inference. Review before freezing.
+  freeze     Keep case.input complete. For a verbatim copy set inputSource to
+             {"kind":"reference","referenceId":"r1"} with r1 in referenceIds.
+             For a new or edited prompt use {"kind":"synthetic","generator":"Claude Code"}.
+             Optional case title and expectations [{id,text}] describe the checks.
+             To grade each ID, include assessments in runSchema with status met,
+             not_met or unclear and optional note and evidence [{turn,call?}].
+             A display-only inputPreview is optional. Each reference can include systemPrompt and availableTools
              (name, optional description and inputSchema). Omit unknown fields.
   archive    Kinds: projects, datasets, experiments or runs (include --experiment).
   set-goals  Replace project defaults for future experiments. Optional limits:
@@ -55,6 +66,9 @@ Input and output
              maxMeanRunDurationMs, maxMeanTokensPerRun. Override in launch.goals.
   launch     Optional reasoningEfforts: ["inherit","low"] runs each model at
              both settings. Compare against the first model and effort pair.
+             Optional contextVariants: [{"id":"control"},{"id":"short","offload":
+             {"enabled":true,"unit":"exchange","keepTurns":2,"replacement":"summary"}}].
+             Scope checks with contextVariantId. See API.md for compaction options.
   inspect    Resolve runs[].host.setupId in agentSetups for the initial prompt,
              fixed tools and base/effective settings. Use catalog for Smart Tools.
   context    agentSetup describes the first inference when captured.
@@ -264,6 +278,11 @@ const COMMANDS = {
       idempotencyKey,
       body,
     }),
+  },
+  'generate-input': {
+    args: [],
+    check: (body) => onlyKeys(body, ['instructions', 'examples'], 'An input request'),
+    build: (_args, _options, body) => ({ method: 'POST', path: ['inputs','generate'], minimumTimeout: 65, lease: false, body }),
   },
   freeze: {
     args: [],
@@ -490,6 +509,7 @@ async function catalogCommand(rest, env) {
 async function run({ argv, env, stdin }) {
   const [name, ...rest] = argv;
   if (!name || ['help', '--help', '-h'].includes(name)) return HELP;
+  if (name === 'adapt') return adapt(rest, stdin);
   if (name === 'catalog') return catalogCommand(rest, env);
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   // Arguments are never echoed: one of them could be a misplaced secret.

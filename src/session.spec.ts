@@ -1,3 +1,4 @@
+import { externalResponse } from './billing';
 import { dataset, experiment, turn, balance, checkValue } from './domain';
 import { cancel, claim, lease, pending, respond, revise, output, view } from './session';
 import { launchId } from './store';
@@ -73,6 +74,95 @@ test('compare efforts of one model against the same case and repetition', () => 
   for (const bad of [[], null, ['low', 'low'], ['invalid'], ['high']])
     expect(() => experiment({ ...request, reasoningEfforts: bad }, d, 'bad')).toThrow();
   expect(() => experiment({ ...request, repetitions: 251 }, d, 'bad')).toThrow();
+});
+
+test('compare context variants including the cost of the compactor exactly once', () => {
+  const contextVariants = [
+    { id: 'full' },
+    {
+      id: 'small',
+      compaction: { enabled: true, triggerTokens: 5000, outputFormat: 'markdown' },
+      offload: { enabled: true, keepTurns: 1, replacement: 'omit' },
+    },
+  ];
+  const request = {
+    ...plan,
+    models: ['original'],
+    reasoningEfforts: ['inherit', 'high'],
+    contextVariants,
+    repetitions: 2,
+    criteria: [
+      { name: 'Triggers', metric: 'compactions', op: '>=', value: 1, contextVariantId: 'small' },
+      { name: 'Quality', metric: 'regressions', op: '==', value: 0, contextVariantId: 'small' },
+      {
+        name: 'Savings',
+        metric: 'savingsPct',
+        op: '>=',
+        value: 25,
+        contextVariantId: 'small',
+        reasoningEffort: 'inherit',
+      },
+    ],
+  };
+  const e = experiment(request, d, 'trial');
+  expect(e.runs).toHaveLength(8);
+  const usage = { inputTokens: 40, outputTokens: 20, cachedTokens: 10, costUsd: 1, latencyMs: 5 };
+  for (const [i, r] of e.runs.entries()) {
+    const small = r.contextVariantId === 'small';
+    const report = {
+      beforeTokens: 5000,
+      afterTokens: 200,
+      offloadedMessages: small ? 3 : 0,
+      ...(small ? { compaction: { status: 'applied', usage } } : {}),
+    };
+    const input = {
+      ...message,
+      contextReport: report,
+      usage: small ? usage : { ...usage, costUsd: 4 },
+    };
+    const t = turn(r, input);
+    t.decision = { ...decision, verdict: i === 7 ? 'fail' : 'pass' };
+    expect(turn(r, input)).toEqual(t);
+    expect(r.turns).toHaveLength(1);
+  }
+  expect(balance(e)).toMatchObject({
+    approved: false,
+    metrics: [
+      { contextVariantId: 'full', costUsd: 8 },
+      {
+        contextVariantId: 'small',
+        tokens: 240,
+        costUsd: 4,
+        compactions: 2,
+        offloadTurns: 2,
+        latencyP95Ms: 10,
+      },
+      { contextVariantId: 'full', reasoningEffort: 'high' },
+      { contextVariantId: 'small', passRate: 50 },
+    ],
+    checks: [{ actual: 2 }, { actual: 1, passed: false }, { actual: 50, passed: true }],
+  });
+  const r = experiment(request, d, 'other').runs[1];
+  expect(
+    turn(r, {
+      ...message,
+      usage,
+      contextReport: {
+        beforeTokens: 10,
+        afterTokens: 10,
+        offloadedMessages: 0,
+        compaction: { status: 'failed' },
+      },
+    }).usage,
+  ).toBeUndefined();
+  for (const bad of [
+    [],
+    [contextVariants[0], contextVariants[0]],
+    [{ id: 'bad', offload: { enabled: true, keepTurns: 0, replacement: 'omit' } }],
+    [{ id: 'bad', compaction: { enabled: true, triggerTokens: 10, outputFormat: 'exe' } }],
+  ])
+    expect(() => experiment({ ...request, contextVariants: bad }, d, 'bad')).toThrow();
+  expect(() => experiment({ ...request, repetitions: 126 }, d, 'large')).toThrow();
 });
 
 test('tenant-specific, stable launch IDs', () => {
@@ -188,4 +278,40 @@ test('historical tools distinguish unknown from no tools and reject invalid cata
     { availableTools: [{ name: 'a' }, { name: 'a' }] },
   ])
     expect(() => freeze(bad)).toThrow();
+});
+
+test('attribute supervisor inference to one provider and compare prompt additions', () => {
+  const request = {
+    ...plan,
+    contextVariants: [{ id: 'base' }, { id: 'today', promptAppend: 'Verify the date.' }],
+  };
+  const e = experiment(request, d, 'trial');
+  expect(e.runs).toHaveLength(4);
+  expect(() =>
+    experiment({ ...request, contextVariants: [{ id: 'empty', promptAppend: ' ' }] }, d, 'bad'),
+  ).toThrow();
+  const t = turn(e.runs[0], message);
+  const response = {
+    ...decision,
+    supervisor: { provider: 'local', model: 'small' },
+    supervisorUsage: {
+      inputTokens: 9,
+      cachedTokens: 2,
+      outputTokens: 1,
+      costUsd: 0.1,
+      latencyMs: 5,
+    },
+  };
+  externalResponse(e, t.eventId, response, 'judge');
+  externalResponse(e, t.eventId, response, 'judge');
+  expect(e.supervisorUsage).toHaveLength(1);
+  expect(e.supervisorUsage[0]).toMatchObject(response.supervisor);
+  expect(() =>
+    externalResponse(
+      e,
+      t.eventId,
+      { ...response, supervisor: { provider: 'local', model: 'other' } },
+      'judge',
+    ),
+  ).toThrow();
 });

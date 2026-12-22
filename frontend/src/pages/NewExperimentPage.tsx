@@ -1,3 +1,5 @@
+import { assessmentSchema } from '../lib/runBrief';
+import { ContextFields, validateVariants } from '../components/forms/ContextFields';
 import { ProjectSelect, useProjects } from '../components/evaluation/Organization';
 import { GoalList, GoalFields } from '../components/evaluation/Goals';
 import {
@@ -29,6 +31,7 @@ import {
   type ApiError,
   type Goals,
   type Criterion,
+  type ContextVariant,
   type ExperimentInput,
 } from '../api';
 import { CriteriaFields } from '../components/forms/CriteriaFields';
@@ -39,6 +42,7 @@ import { useResource } from '../hooks/useResource';
 import {
   bodySize,
   booleanPaths,
+  isObject,
   MAX_BODY_BYTES,
   MAX_RUNS,
   newToken,
@@ -81,6 +85,7 @@ const EXPERIMENT_SCHEMA = {
 };
 
 interface Draft {
+  contextVariants?: ContextVariant[];
   name: string;
   datasetId?: string;
   catalogJson?: string;
@@ -118,15 +123,18 @@ const toInput = (draft: Draft): ExperimentInput => ({
     : {}),
   mode: draft.mode,
   models: orderModels(draft.models, draft.baseline),
+  ...(draft.contextVariants?.length ? { contextVariants: draft.contextVariants } : {}),
   ...(draft.reasoningEfforts?.length ? { reasoningEfforts: draft.reasoningEfforts } : {}),
   repetitions: draft.repetitions,
   runSchema: JSON.parse(draft.runSchema),
   experimentSchema: JSON.parse(draft.experimentSchema),
   criteria: (draft.criteria ?? []).map((rule) => {
     const criterion = toCriterion(rule);
-    const selected = configurations(draft.models, draft.reasoningEfforts).find(
-      (item) => configurationLabel(item) === criterion.model,
-    );
+    const selected = configurations(
+      draft.models,
+      draft.reasoningEfforts,
+      draft.contextVariants,
+    ).find((item) => configurationLabel(item) === criterion.model);
     return selected ? { ...criterion, ...selected } : criterion;
   }),
   ...(draft.instructions?.trim() ? { instructions: draft.instructions } : {}),
@@ -151,6 +159,7 @@ function ExperimentForm() {
     /* form validation below */
   }
   const models = Form.useWatch('models', form) ?? [];
+  const variants = Form.useWatch('contextVariants', form);
   const efforts = Form.useWatch('reasoningEfforts', form);
   const baseline = Form.useWatch('baseline', form);
   const repetitions = Form.useWatch('repetitions', form) ?? 0;
@@ -170,9 +179,26 @@ function ExperimentForm() {
   const attempt = useRef({ content: '', token: '' });
 
   const dataset = chosen.data ?? undefined;
+  const addAssessments = () => {
+    if (schemaProblem(runSchema)) {
+      message.warning('Enter a valid object schema first.');
+      return;
+    }
+    const schema = JSON.parse(runSchema);
+    if (!isObject(schema.properties) || 'assessments' in schema.properties ||
+        (schema.required !== undefined && !Array.isArray(schema.required))) {
+      message.warning('Define assessments manually for this schema. Existing fields are preserved.');
+      return;
+    }
+    schema.properties.assessments = assessmentSchema;
+    schema.required = [...new Set([...(schema.required ?? []), 'assessments'])];
+    form.setFieldValue('runSchema', JSON.stringify(schema, null, 2));
+  };
   const projectId = dataset?.projectId ?? chosenProject;
   const defaults = projects.data?.find((p) => p.id === projectId)?.goals ?? {};
-  const ordered = configurations(orderModels(models, baseline), efforts).map(configurationLabel);
+  const ordered = configurations(orderModels(models, baseline), efforts, variants).map(
+    configurationLabel,
+  );
   const runs = (dataset?.cases.length ?? 0) * ordered.length * repetitions;
   const options = (datasets.data?.data ?? [])
     .filter((item) => !chosenProject || !item.projectId || item.projectId === chosenProject)
@@ -458,6 +484,12 @@ function ExperimentForm() {
             />
           </Form.Item>
         )}
+        <Form.Item
+          name="contextVariants"
+          rules={[{ validator: (_, value) => validateVariants(value) }]}
+        >
+          <ContextFields />
+        </Form.Item>
         {ordered.length > 1 && (
           <Typography.Paragraph>
             Baseline <Typography.Text strong>{ordered[0]}</Typography.Text>
@@ -550,6 +582,14 @@ function ExperimentForm() {
           The supervisor fills in these fields. They are JSON Schemas, and the ones suggested here
           are enough to start.
         </p>
+        {dataset?.cases.some((item) => item.expectations?.length) && (
+          <p>
+            This dataset has individual expectations.{' '}
+            <Button type="link" onClick={addAssessments}>
+              Add required assessments to the run schema
+            </Button>
+          </p>
+        )}
         <Form.Item label="Result of each run" name="runSchema" rules={[schemaRule]} required>
           <Input.TextArea
             className="code-input"

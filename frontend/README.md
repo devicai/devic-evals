@@ -63,14 +63,48 @@ when all its turns pass, the same rule as the pass rate of the service.
 a run in **Runs by case and model** to open it. The address of the **Runs** tab keeps
 the filters (`outcome`, `case`, `model` and `status`), so you can share it.
 
+With complete paired runs, **Summary** compares the first configuration with
+the last by default. Choose a different candidate if there are more than two.
+The criteria and supervisor report apply to the whole experiment. Filter
+**Matched runs** to see where only the baseline passed (regressions), only
+the candidate passed (improvements), both passed or neither passed. Pairs
+match by case and repetition. The URL keeps `candidate` and `change`.
+
+Choose **Compare** on any matched pair to see the last response of each
+configuration side by side. Pick a turn number to compare the same position,
+even when the runs took different paths. Expand a tool reply to see who
+provided it, or follow its link to the original turn. **Supervisor results**
+compares the latest result fields and can hide equal values. Use the arrows
+to browse matching pairs. The URL keeps the candidate run ID in `compare`.
+
+Expand a pair for executor costs and cumulative input tokens on a shared scale.
+Cached tokens are part of input. Each bar opens that turn. The first-turn share
+uses the sum of candidate first-turn costs divided by total candidate cost and
+requires complete usage for both configurations. **All configurations, usage
+and billing** includes coverage and the separate evaluation bill.
+
 **What needs attention** shows the observation of the first turn with the worst
 verdict of each run. **Fields of the run results** counts yes or no answers, short
 repeated texts and numbers in whatever schema the experiment has. It does not say
 which values are better.
 
-A run starts with a map of its turns: verdicts, calls by tool and, when they were
-reported, latency, cost and tokens. Select a turn or a call to open it in the
-Timeline. A dashed call was resolved by the host. `?turn=3` and `&call=…` link to it.
+The timeline separates injected host history from evaluated turns. A gold
+section shows prior messages, calls and results, with a marker for recovered
+history. An explicit empty history indicates a fresh start. Missing history
+is unknown. **Result** and **Case and evidence** link each reference tool to
+its injected steps and model calls. Use `?history=1` to inspect the first
+injected step.
+
+Each run opens with **Case**, **Expected** and **Result**. The first failing
+turn takes priority, followed by the first review and the final passing turn.
+Switch cases or repetitions, inspect a single turn or select **Show all turns**.
+Use `?turn=3` and `&call=…` to link directly. **Technical details** contains
+the usage map, setup, catalog, result versions, state and reference evidence.
+
+Authors can add expectations in the dataset editor and include assessments
+in the run schema from the experiment editor. See [expectation grades](../API.md#optional-expectation-grades).
+Cases without individual expectations show the original plan. Missing grades
+remain unassessed. The run verdict still comes from turn decisions.
 
 Missing usage is shown as unknown and never as zero. **Partial** marks a total that
 leaves out turns without usage.
@@ -146,7 +180,7 @@ a network error opens the same experiment instead of creating another one. Datas
 have no such key, so after an uncertain error the page asks to look at the list.
 
 Pass rate, cost, tokens and latency by model come from the `balance` of the
-service. The frontend only adds up the usage of a single run.
+service. The frontend derives paired changes and first-turn comparisons from reported usage.
 
 `@ant-design/v5-patch-for-react-19` is needed for Ant Design 5 to work with React 19.
 

@@ -47,6 +47,8 @@ export const METRIC_LABELS: Record<string, string> = {
   passRate: 'Pass rate',
   resultRate: 'Result rate',
   savingsPct: 'Cost savings',
+  compactions: 'Successful compactions',
+  offloadTurns: 'Turns with offload',
   regressions: 'Regressions',
   costUsd: 'Cost',
   tokens: 'Tokens',

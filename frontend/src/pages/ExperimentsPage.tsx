@@ -94,13 +94,14 @@ function ExperimentsPage() {
                 title: 'Models',
                 render: (_, item) => (
                   <Space size={4} wrap>
-                    {configurations(item.models, item.reasoningEfforts)
+                    {configurations(item.models, item.reasoningEfforts, item.contextVariants)
                       .map(configurationLabel)
                       .map((model, index) => (
                         <span key={model}>
                           <Tag>{model}</Tag>
                           {index === 0 &&
                             (item.models.length > 1 ||
+                              (item.contextVariants?.length ?? 0) > 1 ||
                               (item.reasoningEfforts?.length ?? 0) > 1) && <BaselineTag />}
                         </span>
                       ))}

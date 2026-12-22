@@ -500,7 +500,7 @@ const profiles = [
 ];
 
 const projects=[];
-const summary = ({ id, name,projectId,archivedAt, mode, status, createdAt, models, reasoningEfforts, datasetId }) => ({
+const summary = ({ id, name,projectId,archivedAt, mode, status, createdAt, models, reasoningEfforts, contextVariants,datasetId }) => ({
   id,
   name,
   projectId,
@@ -510,6 +510,7 @@ const summary = ({ id, name,projectId,archivedAt, mode, status, createdAt, model
   createdAt,
   models,
   reasoningEfforts,
+  contextVariants,
   datasetId,
 });
 const datasetSummary = ({ id, name, createdAt, cases, references,projectId,archivedAt }) => ({
@@ -561,7 +562,8 @@ function createExperiment(body, token) {
     balance: null,
     runs: source.cases.flatMap((item) =>
       Array.from({ length: body.repetitions }, (_, index) =>
-        body.models.flatMap((model) => (body.reasoningEfforts ?? [undefined]).map((reasoningEffort) => ({
+        body.models.flatMap((model) => (body.reasoningEfforts ?? [undefined]).flatMap((reasoningEffort) => (body.contextVariants??[undefined]).map(variant=>({
+          contextVariantId:variant?.id,
           reasoningEffort,
           id: randomUUID(),
           caseId: item.id,
@@ -570,7 +572,7 @@ function createExperiment(body, token) {
           status: 'ready',
           turns: [],
           state: {},
-        }))),
+        })))),
       ).flat(),
     ),
   };

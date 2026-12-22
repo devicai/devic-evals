@@ -41,7 +41,50 @@ export interface Project extends ProjectInput {
   archivedAt?: string;
 }
 export type Collection = 'datasets' | 'projects' | 'experiments';
+export interface ContextVariant {
+  id: string;
+  compaction?:
+    | { enabled: false }
+    | {
+        enabled: true;
+        triggerTokens: number;
+        keepRecentTurns?: number;
+        keepRecentTokens?: number;
+        unit?: 'user' | 'exchange';
+        model?: string;
+        provider?: string;
+        prompt?: string;
+        outputFormat?: 'json' | 'markdown' | 'text';
+        maxCheckpointTokens?: number;
+        preserveFacts?: boolean;
+      };
+  offload?:
+    | { enabled: false }
+    | {
+        enabled: true;
+        keepTurns: number;
+        unit?: 'user' | 'exchange';
+        keepUserMessages?: boolean;
+        replacement: 'summary' | 'template' | 'omit';
+        template?: string;
+      };
+}
+export interface ContextReport {
+  beforeTokens: number;
+  afterTokens: number;
+  offloadedMessages: number;
+  injectedPreview?: string;
+  skip?: string;
+  compaction?: {
+    status: 'applied' | 'degraded' | 'failed';
+    model?: string;
+    passes?: number;
+    preview?: string;
+    usage?: Usage;
+  };
+}
 export interface ExperimentSummary extends Grouped {
+  contextVariants?: ContextVariant[];
   id: string;
   name: string;
   mode: 'external' | 'internal';
@@ -80,6 +123,8 @@ export interface Discovery {
   source: 'native' | 'recomputed' | 'recorded';
 }
 export interface Turn {
+  contextReport?: ContextReport;
+  inferenceUsage?: Usage;
   catalogId?: string;
   visibleTools?: string[];
   id: string;
@@ -100,10 +145,16 @@ export interface AgentSetup {
 }
 
 export interface Run {
+  contextVariantId?: string;
   archivedAt?: string;
   reasoningEffort?: string;
   host?: {
     setupId?: string;
+    contextRecoveredAt?: string;
+    initialContext?: Array<{ source:'synthetic'|'recorded'|'unknown' } & (
+      | {role:'system'|'developer'|'assistant'|'user';text:string}
+      | {role:'tool';tool:string;args:unknown;output:unknown}
+    )>;
     model: string;
     provider: string;
     kind: string;
@@ -130,6 +181,7 @@ export interface ResultVersion {
 }
 
 export interface Criterion {
+  contextVariantId?: string;
   reasoningEffort?: string;
   name: string;
   metric: string;
@@ -142,6 +194,9 @@ export interface Criterion {
 }
 
 export interface ModelMetrics {
+  contextVariantId?: string;
+  compactions?: number;
+  offloadTurns?: number;
   reasoningEffort?: string;
   model: string;
   runs: number;
@@ -170,6 +225,7 @@ export interface Billing {
 }
 
 export interface ExperimentInput {
+  contextVariants?: ContextVariant[];
   projectId?: string;
   goals?: Goals;
   catalog?: {
@@ -221,12 +277,20 @@ export interface DatasetSummary extends Grouped {
   references: number;
 }
 
+export type InputSource =
+  | { kind: 'reference'; referenceId: string; sha256?: string }
+  | { kind: 'synthetic'; generator?: string };
+
 export interface DatasetInput {
   projectId?: string;
   name: string;
   cases: {
     id: string;
     input: unknown;
+    inputSource?: InputSource;
+    inputPreview?: string;
+    title?: string;
+    expectations?: { id: string; text: string }[];
     plan: unknown;
     referenceIds: string[];
   }[];
@@ -328,7 +392,7 @@ interface Options {
 async function send(path: string, options: Options = {}) {
   const { method = 'GET', body, headers, signal } = options;
   const key = apiKey.get();
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(path === '/inputs/generate' ? 65000 : TIMEOUT_MS);
   let response: Response;
   let text: string;
   try {
@@ -505,3 +569,6 @@ export type CatalogTool = {
 };
 export const queryCatalog = <T>(experimentId: string, body: unknown, signal: AbortSignal) =>
   write<T>(`/experiments/${id(experimentId)}/catalog/query`, { method: 'POST', body, signal });
+
+export const generateInput = (instructions: string) =>
+  write<{ input: unknown; inputSource: InputSource }>('/inputs/generate', { method: 'POST', body: { instructions } });

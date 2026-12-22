@@ -74,6 +74,19 @@ beforeAll(async () => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const packet = JSON.parse(JSON.parse(raw).messages[1].content);
+    if (!packet.event && packet.instructions) {
+      const content =
+        packet.instructions === 'invalid'
+          ? { input: 'X', inputSource: { kind: 'reference' } }
+          : { input: { question: 'Order status?' } };
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(content) } }],
+          usage: { cost: 0.01 },
+        }),
+      );
+      return;
+    }
     packets.push(packet.event.kind);
     contexts.push(packet.referenceContexts);
     const id = packet.catalog?.id;
@@ -359,6 +372,10 @@ test('CLI can claim and answer a real HTTP event', async () => {
       );
       child.stdin?.end(input ? JSON.stringify(input) : undefined);
     });
+  expect(await cli(['generate-input'], '', { instructions: 'Draft a question' })).toMatchObject({
+    input: { question: 'Order status?' },
+    inputSource: { kind: 'synthetic' },
+  });
   const { leaseId } = await cli(['claim', e.id, '--owner', 'cli']);
   await api(run + '/turns', text);
   const event = await cli(['next', e.id], leaseId);
@@ -422,9 +439,10 @@ test('clientUID scopes datasets, experiments, profiles and access through both t
   await api(resource, { name: 'Other' }, b, 404, 'PATCH');
   await api(resource, undefined, b, 404, 'DELETE');
   const catalog = await api(path + '/available-tools');
-  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(29);
+  expect(new Set(catalog.map((t: { name: string }) => t.name)).size).toBe(30);
   expect(catalog.map((tool: { name: string }) => tool.name)).toEqual(
     expect.arrayContaining([
+      'generate_input',
       'list_runs',
       'list_projects',
       'get_project',
@@ -501,7 +519,13 @@ test('MCP supervisor and REST host share the same run state, evidence and result
     const goals = { minPassRate: 100, maxTotalCostUsd: 0.1 };
     await invoke(client, 'set_project_goals', { projectId, goals });
     expect((await invoke(client, 'get_project', { projectId })).goals).toEqual(goals);
-    const d = await invoke(client, 'create_dataset', data);
+    const draft = await invoke(client, 'generate_input', { instructions: 'Draft a question' });
+    expect(draft.inputSource.kind).toBe('synthetic');
+    const d = await invoke(client, 'create_dataset', {
+      ...data,
+      cases: [{ ...data.cases[0], inputSource: { kind: 'reference', referenceId: 'a' } }],
+    });
+    expect(d.cases[0].inputSource.referenceId).toBe('a');
     await invoke(client, 'set_project', { kind: 'datasets', id: d.id, projectId });
     const e = await invoke(client, 'create_experiment', {
       ...plan,
@@ -617,6 +641,88 @@ test('the MCP switch disables transport without affecting the REST API', async (
   }
   await api('/mcp', undefined, {}, 405);
   await api('/mcp', undefined, {}, 405, 'DELETE');
+});
+
+test('binds a named context variant to the host, supervisor and cost history', async () => {
+  const { req } = await launch();
+  const contextVariant = {
+    id: 'trim',
+    compaction: {
+      enabled: true,
+      triggerTokens: 9000,
+      model: 'compact',
+      prompt: 'Keep IDs',
+      outputFormat: 'text',
+    },
+    offload: {
+      enabled: true,
+      keepTurns: 1,
+      unit: 'exchange',
+      replacement: 'template',
+      template: 'Earlier {{count}}',
+    },
+  };
+  const client = await mcp({ 'x-api-key': key, 'x-client-uid': 'a' });
+  try {
+    const e = await invoke(client, 'create_experiment', {
+      ...req,
+      contextVariants: [{ id: 'base' }, contextVariant],
+      idempotencyKey: randomUUID(),
+    });
+    const path = '/experiments/' + e.id;
+    const run = path + '/runs/' + e.runs[1].id;
+    expect((await api(run + '/input')).contextVariant).toEqual(contextVariant);
+    const binding = {
+      executionId: randomUUID(),
+      kind: 'agent',
+      target: 'fixture',
+      provider: 'local',
+      model: e.models[0],
+    };
+    const headers = { 'x-evals-host': randomUUID() };
+    const setup = { reasoningEffort: null, systemPrompt: 'test', fixedTools: [], contextVariant };
+    await api(run + '/turns', text, headers, 409);
+    await api(
+      run + '/start',
+      { ...binding, setup: { ...setup, contextVariant: { id: 'trim' } } },
+      headers,
+      409,
+    );
+    await api(run + '/start', { ...binding, setup }, headers);
+    await api(run + '/turns', text, headers, 409);
+    const usage = { inputTokens: 20, outputTokens: 4, cachedTokens: 8, latencyMs: 2, costUsd: 0.1 };
+    const contextReport = {
+      beforeTokens: 9001,
+      afterTokens: 300,
+      offloadedMessages: 5,
+      compaction: { status: 'applied', usage },
+    };
+    const turn = { ...text, usage, contextReport };
+    await api(run + '/turns', turn, headers);
+    await api(run + '/turns', turn, headers);
+    await api(
+      run + '/turns',
+      { ...turn, contextReport: { ...contextReport, afterTokens: 0 } },
+      headers,
+      409,
+    );
+    const lease = await api(path + '/leases', { owner: 'qa' });
+    const context = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
+    expect(context.contextVariant).toEqual(contextVariant);
+    expect(context.run.turns[0]).toMatchObject({
+      contextReport,
+      inferenceUsage: usage,
+      usage: { costUsd: 0.2 },
+    });
+    expect((await api(path)).billing.executor).toMatchObject({
+      tokens: 48,
+      cached: 16,
+      costUsd: 0.2,
+    });
+    await api(path + '/cancel', {}, {}, 200);
+  } finally {
+    await client.close();
+  }
 });
 
 test('requires a confirmed effort and exposes only the reserved setup in run context', async () => {
@@ -1088,4 +1194,115 @@ test('native auto-capture belongs to one target, retains the first snapshot and 
     409,
   );
   expect((await api(path + '/catalog/query', { op: 'summary' }, {}, 200)).totalTools).toBe(2);
+});
+
+test('supervisor drafts an input and the host receives the frozen value for each model', async () => {
+  const instructions = { instructions: 'A question', examples: ['An example'] };
+  await api('/inputs/generate', instructions, { 'x-api-key': host }, 403);
+  await api('/inputs/generate', { instructions: 'invalid' }, {}, 502);
+  await api('/inputs/generate', { ...instructions, endpoint: 'other' }, {}, 400);
+  const draft = await api('/inputs/generate', instructions, { 'x-api-key': supervisorKey }, 200);
+  expect(draft).toMatchObject({
+    input: { question: 'Order status?' },
+    inputSource: { kind: 'synthetic' },
+    costUsd: 0.01,
+  });
+  const reference = {
+    ...data.cases[0],
+    input: 'x'.repeat(2150000),
+    inputSource: { kind: 'reference', referenceId: 'a' },
+    inputPreview: 'short',
+    title: 'Find an order',
+    expectations: [{ id: 'lookup', text: 'Read the order first' }],
+  };
+  const sample = {
+    ...data.cases[0],
+    id: 'new',
+    input: draft.input,
+    inputSource: draft.inputSource,
+  };
+  const d = await api('/datasets', { ...data, cases: [reference, sample] });
+  const experiment = await api(
+    '/experiments',
+    { ...plan, models: ['one', 'two'], datasetId: d.id },
+    { 'idempotency-key': randomUUID() },
+  );
+  const path = '/experiments/' + experiment.id;
+  const lease = await api(path + '/leases', { owner: 'supervisor' });
+  expect(experiment.runs).toHaveLength(4);
+  for (const r of experiment.runs) {
+    const run = path + '/runs/' + r.id;
+    const c = r.caseId === 'new' ? sample : reference;
+    expect(await api(run + '/input')).toEqual({ model: r.model, input: c.input });
+    const ctx = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
+    expect(ctx.inputSource).toEqual(c.inputSource);
+    expect(ctx.input).toEqual(c.input);
+    expect(ctx.title).toEqual(r.caseId === 'new' ? undefined : reference.title);
+    expect(ctx.expectations).toEqual(r.caseId === 'new' ? undefined : reference.expectations);
+    expect(ctx.inputPreview).toEqual(r.caseId === 'new' ? undefined : 'short');
+  }
+  await api('/datasets/' + d.id, undefined, { 'x-client-uid': 'b' }, 404);
+});
+
+test('host history is separate from turns, evidence and scores, including legacy recovery', async () => {
+  const initialContext = [
+    { role: 'assistant', source: 'recorded', text: 'Checking' },
+    { role: 'tool', source: 'synthetic', tool: 'read', args: { id: 4 }, output: null },
+  ];
+  for (const input of [initialContext, [], undefined]) {
+    const { path, run } = await launch();
+    const binding = {
+      executionId: randomUUID(),
+      kind: 'assistant',
+      target: 'local',
+      provider: 'demo',
+      model: 'baseline',
+    };
+    const headers = { 'x-evals-host': randomUUID() };
+    const recovery = run + '/initial-context';
+    await api(
+      run + '/start',
+      {
+        ...binding,
+        initialContext: [{ role: 'tool', source: 'synthetic', tool: 'read', args: {} }],
+      },
+      headers,
+      400,
+    );
+    await api(run + '/start', { ...binding, initialContext: input }, headers);
+    await api(recovery, { initialContext }, headers, 409);
+    const { leaseId } = await api(path + '/leases', { owner: 'qa' });
+    const lease = { 'x-evals-lease': leaseId };
+    const ctx = await api(run + '/context', undefined, lease);
+    expect(ctx.run.host.initialContext).toEqual(input);
+    expect(ctx.run.turns).toEqual([]);
+    expect(ctx.run.readSteps).toEqual([]);
+    await api(run + '/turns', text, headers);
+    for (const kind of ['turn', 'run_result', 'experiment_result']) {
+      const current = await api(path + '/events/next', undefined, lease);
+      expect(current.kind).toBe(kind);
+      await api(
+        path + '/events/' + current.id + '/responses',
+        kind === 'turn' ? decision : result,
+        lease,
+        200,
+      );
+    }
+    const before = await api(path);
+    await api(recovery, { initialContext }, { 'x-evals-host': randomUUID() }, 403);
+    await api(recovery, { initialContext }, { ...headers, 'x-client-uid': 'b' }, 404);
+    if (input !== undefined) {
+      await api(recovery, { initialContext }, headers, 409);
+    } else {
+      const receipt = await api(recovery, { initialContext }, headers);
+      expect(receipt.contextRecoveredAt).toBeTruthy();
+      expect(await api(recovery, { initialContext }, headers)).toEqual(receipt);
+      await api(recovery, { initialContext: [] }, headers, 409);
+      const after = await api(path);
+      expect(after.runs[0].host).toMatchObject({ ...receipt, initialContext });
+      expect(after.runs[0].turns).toEqual(before.runs[0].turns);
+      expect(after.balance).toEqual(before.balance);
+      expect(after.results).toEqual(before.results);
+    }
+  }
 });

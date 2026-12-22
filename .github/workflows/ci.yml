@@ -38,6 +38,7 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3100/health/ready
           node test/demo.mjs
+          node test/adapters.mjs
       - name: Verify the two-client Compose stack
         env:
           EVALS_CONFIG_FILE: ./config.tenants.yml
