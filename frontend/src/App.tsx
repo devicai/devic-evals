@@ -2,16 +2,8 @@ import { App as AntApp, ConfigProvider, theme } from 'antd';
 import { Navigate, Routes, Route } from 'react-router';
 import AppLayout from './components/Layout/AppLayout';
 import { SessionProvider } from './context/SessionContext';
-import ProjectsPage from './pages/ProjectsPage';
-import DatasetPage from './pages/DatasetPage';
-import DatasetsPage from './pages/DatasetsPage';
-import ExperimentLayout from './pages/ExperimentLayout';
-import ExperimentPage from './pages/ExperimentPage';
-import ExperimentsPage from './pages/ExperimentsPage';
+import { workspaceRoutes } from './workspaceRoutes';
 import McpPage from './pages/McpPage';
-import NewDatasetPage from './pages/NewDatasetPage';
-import NewExperimentPage from './pages/NewExperimentPage';
-import RunPage from './pages/RunPage';
 import SettingsPage from './pages/SettingsPage';
 
 /**
@@ -47,6 +39,7 @@ function App() {
       }}
     >
       <div
+        className="evals-workspace"
         data-theme={isDark ? 'dark' : 'light'}
         style={
           {
@@ -63,16 +56,7 @@ function App() {
             <Routes>
               <Route element={<AppLayout />}>
                 <Route index element={<Navigate to="/experiments" replace />} />
-                <Route path="experiments" element={<ExperimentsPage />} />
-                <Route path="experiments/new" element={<NewExperimentPage />} />
-                <Route path="experiments/:experimentId" element={<ExperimentLayout />}>
-                  <Route index element={<ExperimentPage />} />
-                  <Route path="runs/:runId" element={<RunPage />} />
-                </Route>
-                <Route path="projects" element={<ProjectsPage />} />
-                <Route path="datasets" element={<DatasetsPage />} />
-                <Route path="datasets/new" element={<NewDatasetPage />} />
-                <Route path="datasets/:datasetId" element={<DatasetPage />} />
+                {workspaceRoutes}
                 <Route path="mcp" element={<McpPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/experiments" replace />} />

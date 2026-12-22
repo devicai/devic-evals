@@ -1,4 +1,4 @@
-import type { Run } from '../api';
+import type { Experiment, Run } from '../api';
 import { runUsage } from './evaluation.ts';
 import { outcomeOf } from './visual.ts';
 
@@ -65,4 +65,24 @@ export function firstTurnComparison(pairs: Pair[]) {
     if (candidate.first! > baseline.total!.costUsd) higher++;
   }
   return total > 0 ? { share: (100 * first) / total, higher } : null;
+}
+
+/** Use the same candidate and pairing constraints as the experiment summary. */
+export function comparisonQuery(experiment: Experiment, runId: string) {
+  const { models, runs, balance } = experiment;
+  if (models.length < 2 || !balance || experiment.status === 'cancelled') return;
+  const current = runs.find((r) => r.id === runId);
+  if (!current || current.archivedAt) return;
+  const baseline = models[0];
+  const candidate = current.model === baseline ? models.at(-1) : current.model;
+  const pairs = pairRuns(runs, baseline, candidate);
+  const match = pairs.find((p) => p.baseline.run.id === runId || p.candidate.run.id === runId);
+  if (!match || match.baseline.run.archivedAt || match.candidate.run.archivedAt) return;
+  if (
+    [baseline, candidate].some(
+      (m) => balance.metrics.find((row) => row.model === m)?.runs !== pairs.length,
+    )
+  )
+    return;
+  return new URLSearchParams({ candidate, compare: match.candidate.run.id }).toString();
 }

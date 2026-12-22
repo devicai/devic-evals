@@ -1,6 +1,6 @@
 import { startInfo } from '../../lib/initialContext';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import { Button, Checkbox, Modal, Segmented, Select, Space, Tag, Typography, theme } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { getDataset, type Experiment, type Run, type Turn } from '../../api';

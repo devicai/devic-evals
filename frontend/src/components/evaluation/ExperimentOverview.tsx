@@ -1,5 +1,5 @@
 import { Card, Tag, Tooltip, Typography, theme } from 'antd';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import type { Experiment } from '../../api';
 import { countVerdicts } from '../../lib/evaluation';
 import { formatPercent } from '../../lib/format';

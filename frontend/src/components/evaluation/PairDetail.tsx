@@ -1,4 +1,4 @@
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import { Space, Tooltip, Typography, theme } from 'antd';
 import type { ComparedRun, Pair } from '../../lib/comparison';
 import { formatCost, formatDuration, formatNumber } from '../../lib/format';

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Alert, Button, Card, Result, Tooltip } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTrash } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import { useSession } from '../../context/SessionContext';
 import type { ApiError } from '../../api';
 
@@ -60,6 +60,7 @@ export function SubmitError({
   /** Advice for a write that may have been applied. */
   uncertain: ReactNode;
 }) {
+  const { hosted } = useSession();
   if (!error && !problems?.length) return null;
   return (
     <Alert
@@ -78,7 +79,7 @@ export function SubmitError({
         ) : (
           <>
             {error.message} {error.uncertain && uncertain}
-            {error.status === 401 && (
+            {!hosted && error.status === 401 && (
               <Link className="link" to="/settings">
                 Open settings
               </Link>

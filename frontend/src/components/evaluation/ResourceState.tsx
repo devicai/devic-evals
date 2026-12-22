@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Alert, Button, Skeleton } from 'antd';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
+import {useSession} from '../../context/SessionContext';
 import type { Resource } from '../../hooks/useResource';
 
 /** Loading, error and stale states shared by every view that reads from the API. */
@@ -11,6 +12,7 @@ export function ResourceState<T>({
   resource: Resource<T>;
   children: (data: T) => ReactNode;
 }) {
+  const {hosted}=useSession();
   const { data, error, loading, reload } = resource;
   return (
     <>
@@ -22,7 +24,7 @@ export function ResourceState<T>({
           message={data === undefined ? 'Could not load the data' : 'Could not refresh the data'}
           description={error.message}
           action={
-            error.status === 401 ? (
+            !hosted && error.status === 401 ? (
               <Link className="link" to="/settings">
                 Open settings
               </Link>

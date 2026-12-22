@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button, Select, Space, Tag, Typography, theme } from 'antd';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate } from '../../navigation';
 import type { Dataset, Run, ResultVersion } from '../../api';
 import { configurationLabel } from '../../lib/configurations';
 import { outcomeOf, runPath, verdictOf } from '../../lib/visual';

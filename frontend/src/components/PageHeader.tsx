@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Breadcrumb, Button, Space, Tooltip, Typography } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faRotateRight } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'react-router';
+import { Link } from '../navigation';
 import type { Resource } from '../hooks/useResource';
 
 /** Title, context and actions of a page. `resource` adds a refresh button. */

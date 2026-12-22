@@ -23,7 +23,8 @@ import {
   Space,
   Typography,
 } from 'antd';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { Link, useNavigate } from '../navigation';
 import {
   createExperiment,
   getDataset,

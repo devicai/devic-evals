@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { App, Button, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
-import { Link } from 'react-router';
+import { Link } from '../navigation';
 import { createProject, setGoals, type Project, type Goals } from '../api';
 import { PageHeader } from '../components/PageHeader';
 import { ResourceState } from '../components/evaluation/ResourceState';

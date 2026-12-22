@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import { Space, Tag, Typography, theme } from 'antd';
 import type { Run } from '../../api';
 import { startInfo, toolOrigins } from '../../lib/initialContext';

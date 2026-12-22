@@ -1,7 +1,7 @@
 import { Card, Space, Table, Tooltip, Typography } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowTrendDown } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import type { Experiment, Run } from '../../api';
 import {
   caseMatrix,

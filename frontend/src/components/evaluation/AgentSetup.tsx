@@ -1,7 +1,7 @@
 import { Policy } from './ContextComparison';
 import { useState } from 'react';
 import { Alert, Card, Collapse, Descriptions, Select, Space, Tag, Typography } from 'antd';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import type { Experiment, Run } from '../../api';
 import { configurationLabel, effortName } from '../../lib/configurations';
 import { useSession } from '../../context/SessionContext';

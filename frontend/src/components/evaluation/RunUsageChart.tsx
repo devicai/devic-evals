@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Card, Segmented, Tooltip, Typography } from 'antd';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import type { Experiment } from '../../api';
 import { formatCost, formatDuration, formatNumber } from '../../lib/format';
 import { measureRuns, runDetails, runPath, runsPath, type UsageMetric } from '../../lib/visual';

@@ -8,7 +8,7 @@ import { configurationLabel, configurations } from '../lib/configurations';
 import { Button, Space, Table, Tag } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate } from '../navigation';
 import { listExperiments, type ExperimentSummary } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { BaselineTag, StatusTag } from '../components/evaluation/Tags';

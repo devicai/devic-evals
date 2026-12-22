@@ -151,10 +151,12 @@ export interface Run {
   host?: {
     setupId?: string;
     contextRecoveredAt?: string;
-    initialContext?: Array<{ source:'synthetic'|'recorded'|'unknown' } & (
-      | {role:'system'|'developer'|'assistant'|'user';text:string}
-      | {role:'tool';tool:string;args:unknown;output:unknown}
-    )>;
+    initialContext?: Array<
+      { source: 'synthetic' | 'recorded' | 'unknown' } & (
+        | { role: 'system' | 'developer' | 'assistant' | 'user'; text: string }
+        | { role: 'tool'; tool: string; args: unknown; output: unknown }
+      )
+    >;
     model: string;
     provider: string;
     kind: string;
@@ -349,7 +351,15 @@ export interface Page<T> {
 
 export const API_BASE = '/api/v1';
 const TIMEOUT_MS = 30_000;
-export const apiKey = createKeyStore(sessionStorage, localStorage);
+// A hosted view uses the host session and never accesses standalone key storage.
+let store: ReturnType<typeof createKeyStore> | undefined;
+const keys = () => (store ??= createKeyStore(sessionStorage, localStorage));
+export const apiKey = {
+  get: () => keys().get(),
+  set: (value: string, remember?: boolean) => keys().set(value, remember),
+  remembered: () => keys().remembered(),
+  refresh: () => keys().refresh(),
+};
 
 export class ApiError extends Error {
   /** HTTP status, or 0 when there was no usable answer. */
@@ -382,14 +392,58 @@ function explain(status: number, body: unknown) {
   return detail || `The service answered with HTTP ${status}.`;
 }
 
-interface Options {
+export interface Options {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
+export type Transport = (path: string, options: Options) => Promise<unknown>;
+let hosted: Transport | undefined;
+const detached: Transport = async () => {
+  throw new ApiError('The host session ended.');
+};
+
+// One evaluation workspace per browser application. Cancel pending operations
+// when the host changes accounts, and never fall back to the standalone API.
+export function attachTransport(request: Transport) {
+  if (hosted && hosted !== detached) throw new Error('An evaluation workspace is already mounted');
+  const controller = new AbortController();
+  hosted = async (path, options) => {
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    const value = await request(path, { ...options, signal });
+    signal.throwIfAborted();
+    return value;
+  };
+  return () => {
+    hosted = detached;
+    controller.abort();
+  };
+}
+
 async function send(path: string, options: Options = {}) {
+  if (hosted) {
+    try {
+      return { data: await hosted(path, options), headers: new Headers() };
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      const response = (error as { response?: { status: number; data: unknown } })?.response;
+      const status = response?.status || 0;
+      throw new ApiError(
+        status === 401
+          ? 'Sign in again to continue.'
+          : status === 403
+            ? 'Access denied.'
+            : status
+              ? explain(status, response.data)
+              : 'Could not reach the host.',
+        status,
+      );
+    }
+  }
   const { method = 'GET', body, headers, signal } = options;
   const key = apiKey.get();
   const timeout = AbortSignal.timeout(path === '/inputs/generate' ? 65000 : TIMEOUT_MS);
@@ -571,4 +625,7 @@ export const queryCatalog = <T>(experimentId: string, body: unknown, signal: Abo
   write<T>(`/experiments/${id(experimentId)}/catalog/query`, { method: 'POST', body, signal });
 
 export const generateInput = (instructions: string) =>
-  write<{ input: unknown; inputSource: InputSource }>('/inputs/generate', { method: 'POST', body: { instructions } });
+  write<{ input: unknown; inputSource: InputSource }>('/inputs/generate', {
+    method: 'POST',
+    body: { instructions },
+  });

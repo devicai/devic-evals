@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { responseAt, sameResponse, resultRows } from '../src/lib/responseComparison.ts';
-import type { Run, Verdict } from '../src/api.ts';
-import { firstTurnComparison, measuredRun, pairRuns } from '../src/lib/comparison.ts';
+import type { Experiment, Run, Verdict } from '../src/api.ts';
+import {
+  comparisonQuery,
+  firstTurnComparison,
+  measuredRun,
+  pairRuns,
+} from '../src/lib/comparison.ts';
 
 function run(
   model: string,
@@ -147,4 +152,19 @@ test('compare dynamic result fields with absent values, nulls and nested content
   assert.deepEqual(rows[0].values, [null, undefined]);
   assert.deepEqual(rows[3].values, [false, undefined]);
   assert.deepEqual(resultRows(undefined, {}), []);
+});
+
+test('run detail compares the matching repetition from either side and respects archives', () => {
+  const models = ['base', 'candidate A'];
+  const experiment = {
+    models,
+    runs: models.flatMap((m) => [1, 2].map((n) => run(m, n, 'pass'))),
+    balance: { metrics: models.map((model) => ({ model, runs: 2 })) },
+  } as Experiment;
+  const query = comparisonQuery(experiment, 'base2');
+  assert.equal(new URLSearchParams(query).get('compare'), 'candidate A2');
+  assert.equal(query, comparisonQuery(experiment, 'candidate A2'));
+  experiment.runs[3].archivedAt = 'now';
+  assert.equal(comparisonQuery(experiment, 'base2'), undefined);
+  assert.equal(comparisonQuery({ ...experiment, balance: undefined }, 'base1'), undefined);
 });

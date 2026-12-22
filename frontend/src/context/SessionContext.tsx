@@ -12,6 +12,7 @@ import { useResource } from '../hooks/useResource';
 
 interface SessionContextValue {
   session?: Session;
+  hosted?: boolean;
   error?: ApiError;
   loading: boolean;
   /** Changes with the key, so that nothing loaded with the old one stays on screen. */
@@ -29,10 +30,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0);
-  const { data, error, loading, reload } = useResource(
-    `session:${version}`,
-    getSession,
-  );
+  const { data, error, loading, reload } = useResource(`session:${version}`, getSession);
   useEffect(() => {
     const refresh = () => {
       if (apiKey.refresh()) setVersion((value) => value + 1);
@@ -68,9 +66,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [data, error, loading, version, setKey, reload]);
 
-  return (
-    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
-  );
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+export function HostedSession({
+  children,
+  internalEnabled,
+}: {
+  children: ReactNode;
+  internalEnabled: boolean;
+}) {
+  const value: SessionContextValue = {
+    session: {
+      roles: ['reader', 'author'],
+      scope: {},
+      mcpEnabled: false,
+      internalEnabled,
+      authenticated: true,
+      readOnlyProxy: false,
+    },
+    loading: false,
+    hosted: true,
+    canWrite: true,
+    canRead: true,
+    hasKey: false,
+    version: 0,
+    setKey: () => {},
+    reload: () => {},
+  };
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
 export function useSession() {

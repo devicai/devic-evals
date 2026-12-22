@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link } from '../../navigation';
 import { Button, Space, Tag, Typography } from 'antd';
 import type { DatasetInput } from '../../api';
 import { formatNumber } from '../../lib/format';

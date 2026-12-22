@@ -7,7 +7,7 @@ import {
 import { Button, Table } from 'antd';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate } from '../navigation';
 import { listDatasets, type DatasetSummary } from '../api';
 import { ResourceState } from '../components/evaluation/ResourceState';
 import { PageHeader } from '../components/PageHeader';

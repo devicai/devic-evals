@@ -64,13 +64,13 @@ export function GenerateInput({
 }: {
   apply: (draft: Awaited<ReturnType<typeof generateInput>>) => void;
 }) {
-  const { session } = useSession();
+  const { session, hosted } = useSession();
   const [instructions, setInstructions] = useState('');
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof generateInput>>>();
-  if (!session.internalEnabled) return null;
+  if (hosted || !session.internalEnabled) return null;
   const generate = async () => {
     setPending(true);
     setProblem('');

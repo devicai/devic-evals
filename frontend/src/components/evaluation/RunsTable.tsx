@@ -1,6 +1,7 @@
 import { ArchiveAction } from './Organization';
 import { Checkbox, Table, Tag, Typography } from 'antd';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { Link } from '../../navigation';
 import type { Experiment, Run } from '../../api';
 import { runUsage, versionsOf } from '../../lib/evaluation';
 import { formatCost, formatDuration, formatNumber } from '../../lib/format';

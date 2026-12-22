@@ -514,3 +514,9 @@ Before opening a PR with frontend changes:
 - [ ] Dark mode is the default and looks correct
 - [ ] No new dependencies without justification
 - [ ] Responsive at minimum 1280×800 (desktop-first)
+
+## Host the React workspace
+
+Mount the default export of `src/Embedded.tsx` at a route such as `/evals/*` inside the host React Router and Ant Design ConfigProvider. Pass `base="/evals"`, `dark`, `internalEnabled` and a stable async `request(path, options)` that returns the decoded protocol body. Use the same versions of React, React Router and Ant Design as the host. Mount one workspace per application and change its React key when the authenticated identity changes. Pending requests are aborted on unmount.
+
+The host must check availability, authorize readers and authors, constrain request paths, forward the idempotency key and derive tenant identity on its server. The workspace includes projects, experiments and datasets. Standalone key management, synthetic input generation and MCP configuration stay outside the hosted view. Both modes support **Compare side by side** from an eligible completed run. From the baseline, the shortcut selects the last candidate just like the experiment summary.

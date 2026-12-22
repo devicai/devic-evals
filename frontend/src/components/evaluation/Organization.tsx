@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { App, Button, Checkbox, Popconfirm, Select, Space, Tag } from 'antd';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { Link } from '../../navigation';
 import {
   assignProject,
   listProjects,

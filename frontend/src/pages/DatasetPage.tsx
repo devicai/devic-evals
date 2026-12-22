@@ -1,7 +1,8 @@
 import { InitialInput } from '../components/evaluation/InitialInput';
 import {ArchiveAction, ProjectLabel} from '../components/evaluation/Organization';
 import { Alert, Button, Empty, Space, Table, Tabs, Tag } from 'antd';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
+import { useNavigate } from '../navigation';
 import { getDataset } from '../api';
 import { JsonView } from '../components/evaluation/JsonView';
 import { ReferenceSteps } from '../components/evaluation/ReferenceSteps';
