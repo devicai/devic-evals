@@ -1,7 +1,8 @@
 import { ContextSummary, ToolOrigin } from '../components/evaluation/InitialContext';
 import { ArchiveAction } from '../components/evaluation/Organization';
 import { AgentSetup } from '../components/evaluation/AgentSetup';
-import { configurationLabel } from '../lib/configurations';
+import { comparisonQuery } from '../lib/comparison';
+import { configurationLabel, comparisonView } from '../lib/configurations';
 import { useSession } from '../context/SessionContext';
 import { ExperimentCatalog } from './ExperimentCatalog';
 import { Alert, Card, Result, Space, Tabs } from 'antd';
@@ -55,6 +56,7 @@ function RunPage() {
       />
     );
   }
+  const comparison = comparisonQuery(comparisonView(experiment), run.id);
   const usage = runUsage(run);
   const [result] = versionsOf(experiment.results, run.id);
   const turn = Number(params.get('turn')) || undefined;
@@ -85,7 +87,12 @@ function RunPage() {
         ]}
         title={item?.title || run.caseId}
         tag={
-          <Space>
+          <Space wrap>
+            {comparison && (
+              <Link className="link" to={experimentPath + '?' + comparison}>
+                Compare side by side →
+              </Link>
+            )}
             <ArchiveAction
               kind="runs"
               item={run}
