@@ -42,6 +42,8 @@ export interface Dataset {
     input: unknown;
     inputSource?: InputSource;
     inputPreview?: string;
+    title?: string;
+    expectations?: { id: string; text: string }[];
     plan: unknown;
     referenceIds: string[];
   }[];
@@ -236,7 +238,7 @@ export function dataset(d: unknown): Dataset {
   }
   const recorded = new Map<string, string>();
   for (const c of d.cases) {
-    fields(c, 'id input inputSource inputPreview plan referenceIds');
+    fields(c, 'id input inputSource inputPreview title expectations plan referenceIds');
     assert(
       string(c.id) &&
         !cases.has(c.id) &&

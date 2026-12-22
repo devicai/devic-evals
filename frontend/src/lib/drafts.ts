@@ -19,6 +19,8 @@ export interface DatasetDraft {
     input: ValueDraft;
     inputSource?: DatasetInput['cases'][number]['inputSource'];
     inputPreview?: string;
+    title?: string;
+    expectations?: DatasetInput['cases'][number]['expectations'];
     plan: ValueDraft;
     referenceIds: string[];
   }[];
@@ -68,6 +70,8 @@ export const toDataset = (draft: DatasetDraft): DatasetInput => ({
     id: item.id,
     input: readValue(item.input),
     ...(item.inputSource && { inputSource: item.inputSource }),
+    ...(item.title?.trim() && { title: item.title }),
+    ...(item.expectations && { expectations: item.expectations }),
     ...(item.inputPreview?.trim() && { inputPreview: item.inputPreview }),
     plan: readValue(item.plan),
     referenceIds: item.referenceIds ?? [],
@@ -93,6 +97,8 @@ export const fromDataset = (dataset: DatasetInput): DatasetDraft => ({
     id: item.id,
     input: writeValue(item.input),
     ...(item.inputSource && { inputSource: item.inputSource }),
+    ...(item.title?.trim() && { title: item.title }),
+    ...(item.expectations && { expectations: item.expectations }),
     ...(item.inputPreview?.trim() && { inputPreview: item.inputPreview }),
     plan: writeValue(item.plan),
     referenceIds: item.referenceIds,
@@ -209,7 +215,7 @@ export function datasetProblems(value: unknown): string[] {
           item,
           where,
           ['id', 'input', 'plan', 'referenceIds'],
-          ['inputSource', 'inputPreview'],
+          ['inputSource', 'inputPreview', 'title', 'expectations'],
         );
         if (
           'inputPreview' in item &&
@@ -218,6 +224,29 @@ export function datasetProblems(value: unknown): string[] {
             item.inputPreview.length > 32000)
         )
           problems.push(where + ' needs a preview of 1 to 32000 characters.');
+        if ('title' in item && !isName(item.title)) problems.push(where + ' needs a valid title.');
+        if ('expectations' in item) {
+          const points = item.expectations;
+          if (!Array.isArray(points)) problems.push(where + ' needs a list of expectations.');
+          else {
+            const ids = new Set<string>();
+            for (const point of points) {
+              if (
+                !isObject(point) ||
+                !isName(point.id) ||
+                ids.has(point.id) ||
+                typeof point.text !== 'string' ||
+                !point.text.trim() ||
+                point.text.length > 32000
+              ) {
+                problems.push(where + ' needs expectations with unique IDs and non-empty text.');
+                break;
+              }
+              ids.add(point.id);
+              check(point, where + ' expectation', ['id', 'text'], []);
+            }
+          }
+        }
         if ('inputSource' in item) {
           const s = item.inputSource;
           if (!isObject(s) || (s.kind !== 'reference' && s.kind !== 'synthetic'))

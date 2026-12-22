@@ -95,9 +95,16 @@ is unknown. **Result** and **Case and evidence** link each reference tool to
 its injected steps and model calls. Use `?history=1` to inspect the first
 injected step.
 
-A run starts with a map of its turns: verdicts, calls by tool and, when they were
-reported, latency, cost and tokens. Select a turn or a call to open it in the
-Timeline. A dashed call was resolved by the host. `?turn=3` and `&call=…` link to it.
+Each run opens with **Case**, **Expected** and **Result**. The first failing
+turn takes priority, followed by the first review and the final passing turn.
+Switch cases or repetitions, inspect a single turn or select **Show all turns**.
+Use `?turn=3` and `&call=…` to link directly. **Technical details** contains
+the usage map, setup, catalog, result versions, state and reference evidence.
+
+Authors can add expectations in the dataset editor and include assessments
+in the run schema from the experiment editor. See [expectation grades](../API.md#optional-expectation-grades).
+Cases without individual expectations show the original plan. Missing grades
+remain unassessed. The run verdict still comes from turn decisions.
 
 Missing usage is shown as unknown and never as zero. **Partial** marks a total that
 leaves out turns without usage.

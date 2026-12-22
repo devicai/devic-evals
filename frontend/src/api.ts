@@ -289,6 +289,8 @@ export interface DatasetInput {
     input: unknown;
     inputSource?: InputSource;
     inputPreview?: string;
+    title?: string;
+    expectations?: { id: string; text: string }[];
     plan: unknown;
     referenceIds: string[];
   }[];

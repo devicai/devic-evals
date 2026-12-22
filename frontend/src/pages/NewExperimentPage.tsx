@@ -1,3 +1,4 @@
+import { assessmentSchema } from '../lib/runBrief';
 import { ContextFields, validateVariants } from '../components/forms/ContextFields';
 import { ProjectSelect, useProjects } from '../components/evaluation/Organization';
 import { GoalList, GoalFields } from '../components/evaluation/Goals';
@@ -41,6 +42,7 @@ import { useResource } from '../hooks/useResource';
 import {
   bodySize,
   booleanPaths,
+  isObject,
   MAX_BODY_BYTES,
   MAX_RUNS,
   newToken,
@@ -177,6 +179,21 @@ function ExperimentForm() {
   const attempt = useRef({ content: '', token: '' });
 
   const dataset = chosen.data ?? undefined;
+  const addAssessments = () => {
+    if (schemaProblem(runSchema)) {
+      message.warning('Enter a valid object schema first.');
+      return;
+    }
+    const schema = JSON.parse(runSchema);
+    if (!isObject(schema.properties) || 'assessments' in schema.properties ||
+        (schema.required !== undefined && !Array.isArray(schema.required))) {
+      message.warning('Define assessments manually for this schema. Existing fields are preserved.');
+      return;
+    }
+    schema.properties.assessments = assessmentSchema;
+    schema.required = [...new Set([...(schema.required ?? []), 'assessments'])];
+    form.setFieldValue('runSchema', JSON.stringify(schema, null, 2));
+  };
   const projectId = dataset?.projectId ?? chosenProject;
   const defaults = projects.data?.find((p) => p.id === projectId)?.goals ?? {};
   const ordered = configurations(orderModels(models, baseline), efforts, variants).map(
@@ -565,6 +582,14 @@ function ExperimentForm() {
           The supervisor fills in these fields. They are JSON Schemas, and the ones suggested here
           are enough to start.
         </p>
+        {dataset?.cases.some((item) => item.expectations?.length) && (
+          <p>
+            This dataset has individual expectations.{' '}
+            <Button type="link" onClick={addAssessments}>
+              Add required assessments to the run schema
+            </Button>
+          </p>
+        )}
         <Form.Item label="Result of each run" name="runSchema" rules={[schemaRule]} required>
           <Input.TextArea
             className="code-input"

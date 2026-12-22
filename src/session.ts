@@ -45,6 +45,8 @@ export function context(e: Experiment, d: Dataset, r: Run) {
     input: c.input,
     ...(c.inputSource && { inputSource: c.inputSource }),
     ...(c.inputPreview && { inputPreview: c.inputPreview }),
+    ...(c.title && { title: c.title }),
+    ...(c.expectations && { expectations: c.expectations }),
     plan: c.plan,
     referenceIds: c.referenceIds,
     catalog: e.catalog,

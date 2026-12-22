@@ -61,7 +61,7 @@ Read `goalReport` on the experiment or its results. It contains `status` and `ch
 
 ## Datasets and experiments
 
-- POST /datasets freezes `{name, cases:[{id,input,inputSource?,inputPreview?,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
+- POST /datasets freezes `{name, cases:[{id,input,inputSource?,inputPreview?,title?,expectations?,plan,referenceIds:string[]}],references:[{id,systemPrompt?,availableTools?,steps:[{tool,args,output}]}]}`. GET /datasets and GET /datasets/:id retrieve immutable versions. Use only authorized evidence. Cases may use arbitrary JSON for input and plan.
 - POST /experiments with header `Idempotency-Key` creates an experiment from `{name,datasetId,mode:"external"|"internal",models:string[],reasoningEfforts?:string[],contextVariants?:ContextVariant[],repetitions:number,runSchema,experimentSchema,criteria:[],instructions?:string}`. The two schemas are JSON Schema objects. Models are ordered, baseline first. The host owns execution and selects a run from the returned manifest.
 - GET /experiments?limit=20&offset=0 lists summaries `{id,name,mode,status,createdAt,models,datasetId}`. GET /experiments/:id returns the summary plus `{runs,runSchema,experimentSchema,criteria,instructions,results,balance}`. The rest of the paths below are relative to /experiments/:id.
 - Each run has `{id,caseId,model,repetition,status,turns,state}`. Status is ready, waiting, grading, completed or cancelled. A turn is `{id,seq,text,calls:[{id,tool,args}],final,usage?,decision?}`. A decision has `{verdict,observation,replies:[{id,output,evidence?:string[],assessment?:object}],patch?:object}`. Verdict is pass, fail or review. Usage is `{inputTokens,cachedTokens,outputTokens,costUsd,latencyMs}`. Results are append-only `{scope,version,value,author,createdAt,reason}`. Scope is run ID or experiment. Experiment status is running, grading, completed, review_required or cancelled.
@@ -247,7 +247,7 @@ Scores, recorded turns, and existing results stay unchanged.
 
 - POST /leases with `{owner:string}` reserves the experiment for one supervisor. Returns `{leaseId,expiresAt}`. Renew with POST /leases/renew and release with POST /leases/release. Use header `x-evals-lease` on all supervisor operations except claiming. Do not send this capability to the executor.
 - GET /events/next?wait=10 waits up to 25 seconds. Returns `{status:"pending",id,kind,scope,turn?,schema?}` or `{status:"idle"|"completed"|"review_required"|"cancelled"}`. Kinds are turn, run_result, experiment_result. Request the same pending event again to resume. Scope is run ID or experiment.
-- GET /runs/:runId/context returns `{run,input,inputSource?,inputPreview?,plan,referenceIds,referenceContexts,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
+- GET /runs/:runId/context returns `{run,input,inputSource?,inputPreview?,title?,expectations?,plan,referenceIds,referenceContexts,instructions,criteria,runSchema,experimentSchema}`. POST /runs/:runId/evidence accepts `{referenceId?,tool?,query?}` and returns `{steps:[{id,tool,args,output}]}` restricted to that case. Use step IDs in evidence.
 - POST /events/:eventId/responses accepts a decision directly for a turn or `{value:object}` for a result. Retrying an identical event is safe. Resolve exactly the pending call IDs, including an empty array for text. Patch updates the isolated run state. A null value deletes that key.
 - GET /results returns `{results,balance,status}`. PUT /results/:scope with `{version:number,value:object,reason:string}` revises a result after completion. Read the current version first. A run correction marks the experiment review_required until its aggregate is revised. Criteria and usage cannot be changed through result edits.
 
@@ -443,6 +443,24 @@ Supply `usage` per host turn. Input includes cached tokens. Report the actual ca
 GET experiment and GET results include `billing` with `executor`, `supervisor`, `combined` and a `runs` map keyed by run ID. Each meter contains `tokens`, `cached` and `costUsd`. Incomplete totals are null. The final experiment grading charge belongs only to the overall total. Comparison checks use executor data so the choice of supervisor does not affect migration gates.
 
 ## Results and review
+
+### Optional expectation grades
+
+Freeze a case with a short `title` (1–256 characters) and `expectations`, each with a unique nonblank `id` (up to 256 characters) and nonblank `text` (up to 32,000 characters). Both are optional. The supervisor receives them in run context. The executor receives the original input. The free-form `plan` remains required.
+
+```json
+{"id":"lookup","title":"Check before creating","input":"Add a record","referenceIds":[],"plan":"Avoid duplicates","expectations":[{"id":"check","text":"Search for an existing record before creating one."}]}
+```
+
+To collect grades, declare an `assessments` array in `runSchema.properties`. The experiment editor can add it. Example run result response for the supervisor:
+
+```json
+{"value":{"summary":"Searched first.","assessments":[{"id":"check","status":"met","note":"No existing record found.","evidence":[{"turn":2,"call":"search-1"}]}]}}
+```
+
+Use one entry per expectation, keyed by its case-local ID. Status is `met`, `not_met` or `unclear`. Optional evidence identifies an evaluated turn by sequence number and optionally an exact call ID within it. Dataset step IDs belong in simulated reply citations. The API validates the configured schema. The UI uses only the latest version for that run, leaves absent, ambiguous or unknown grades unassessed and skips broken links. Individual grades do not override the verdict derived from turn decisions.
+
+### Result validation
 
 Use synchronous, self-contained JSON Schema draft 2020-12 object schemas. Format annotations are informational. Invalid result values return 422 and leave the event open. External revisions require a supervisor lease. Authors can revise internal experiments via PUT without a lease. A run edit recalculates checks and appends a system version of the aggregate carrying its old value with a review reason. Read the new aggregate version before submitting the replacement. Concurrent or stale edits return 409. Earlier versions remain accessible.
 
