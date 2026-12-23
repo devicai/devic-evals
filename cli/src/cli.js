@@ -77,7 +77,7 @@ Input and output
              recorded dataset call and output. --full includes all steps of that
              reference run. Requires reader or author access, without a lease.
   evidence   {"referenceId"?, "tool"?, "query"?}
-  respond    {"verdict", "observation", "replies": [{"id", "output", "evidence"?,
+  respond    {"verdict", "observation", "replies": [{"id", "output", "source"?, "evidence"?,
              "assessment"?}], "patch"?} for a turn, or {"value": {...}} for a result
   revise     {"version", "value": {...}, "reason"}
   Answers are JSON on stdout. Errors are JSON on stderr.
@@ -133,7 +133,7 @@ function checkResponse(input) {
     if (!isObject(reply) || typeof reply.id !== 'string' || !('output' in reply)) {
       throw usageError('Every reply needs the call id and an output');
     }
-    onlyKeys(reply, ['id', 'output', 'evidence', 'assessment'], 'A reply');
+    onlyKeys(reply, ['id', 'output', 'source', 'evidence', 'assessment'], 'A reply');
     if (ids.has(reply.id)) throw usageError(`Reply ${reply.id} is repeated`);
     ids.add(reply.id);
     if (
@@ -141,6 +141,9 @@ function checkResponse(input) {
       !(Array.isArray(reply.evidence) && reply.evidence.every((id) => typeof id === 'string'))
     ) {
       throw usageError('evidence must be an array of step IDs');
+    }
+    if (reply.source !== undefined && reply.source !== (reply.evidence?.length ? 'reference' : 'synthetic')) {
+      throw usageError('Use source reference with cited steps or synthetic without steps');
     }
     if (reply.assessment !== undefined && !isObject(reply.assessment)) {
       throw usageError('assessment must be an object');

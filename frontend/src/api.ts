@@ -106,6 +106,7 @@ export interface Usage {
 export interface Reply {
   id: string;
   output: unknown;
+  source?: 'synthetic' | 'reference';
   evidence?: string[];
   assessment?: Json;
 }

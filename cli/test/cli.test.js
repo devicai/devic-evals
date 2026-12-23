@@ -71,7 +71,7 @@ const errorOf = (result) => JSON.parse(result.stderr).error;
 const decision = {
   verdict: 'pass',
   observation: 'Uses the right order',
-  replies: [{ id: 'call/1', output: { total: 3 }, evidence: ['step-1'] }],
+  replies: [{ id: 'call/1', output: { total: 3 }, source: 'reference', evidence: ['step-1'] }],
   patch: { orders: { A: 'sent' }, draft: null },
 };
 
@@ -321,6 +321,7 @@ const invalid = [
     ['respond', 'e', 'v'],
     { ...decision, replies: [decision.replies[0], decision.replies[0]] },
   ],
+  ['a reply without backing evidence', ['respond', 'e', 'v'], { ...decision, replies: [{ id: 'a', output: 1, source: 'reference', evidence: [] }] }],
   ['a reply without output', ['respond', 'e', 'v'], { ...decision, replies: [{ id: 'a' }] }],
   ['a decision mixed with a result', ['respond', 'e', 'v'], { ...decision, value: {} }],
   ['a misspelled field', ['evidence', 'e', 'r'], { refrenceId: 'x' }],

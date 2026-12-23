@@ -287,13 +287,28 @@ test('lease fencing, evidence isolation, durable event retries and versioned res
   const url = path + '/events/' + event.id + '/responses';
   const answer = {
     ...decision,
-    replies: [{ id: 'c1', output: { id: 456 }, assessment: { timing: 'ok' }, evidence: ['a:1'] }],
+    replies: [
+      {
+        id: 'c1',
+        output: { id: 456 },
+        assessment: { timing: 'ok' },
+        source: 'reference',
+        evidence: ['a:1'],
+      },
+    ],
     patch: { id: 456 },
   };
   await api(url, answer, h, 400);
   await api(run + '/evidence', { referenceId: 'b' }, h, 404);
   expect((await api(run + '/evidence', { tool: 'create' }, h, 200)).steps[0].id).toBe('a:1');
   await api(url, decision, h, 400);
+  for (const mismatch of [
+    { source: 'synthetic' },
+    { source: 'reference', evidence: [] },
+    { source: 'unknown' },
+  ]) {
+    await api(url, { ...answer, replies: [{ ...answer.replies[0], ...mismatch }] }, h, 400);
+  }
   const receipts = await Promise.all([api(url, answer, h, 200), api(url, answer, h, 200)]);
   expect(receipts.map((r) => r.status).sort()).toEqual(['accepted', 'duplicate']);
   await api(url, { ...answer, verdict: 'fail' }, h, 409);
@@ -301,7 +316,9 @@ test('lease fencing, evidence isolation, durable event retries and versioned res
     ready: true,
     replies: [{ id: 'c1', output: { id: 456 } }],
   });
-  expect((await api(run + '/context', undefined, h)).run.state).toEqual({ id: 456 });
+  const reviewedRun = (await api(run + '/context', undefined, h)).run;
+  expect(reviewedRun.turns[0].decision.replies[0].source).toBe('reference');
+  expect(reviewedRun.state).toEqual({ id: 456 });
   await api(run + '/turns', { ...text, seq: 2 });
   for (const kind of ['turn', 'run_result', 'experiment_result']) {
     const current = await api(path + '/events/next', undefined, h);
@@ -911,7 +928,7 @@ test('one runtime owns the run and its declared final tool receives a real super
   const e = await api(path + '/events/next', undefined, supervisor);
   await api(
     path + '/events/' + e.id + '/responses',
-    { ...decision, replies: [{ id: 'call', output: 'done' }] },
+    { ...decision, replies: [{ id: 'call', output: 'done', source: 'synthetic', evidence: [] }] },
     supervisor,
     200,
   );

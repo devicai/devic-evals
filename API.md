@@ -255,6 +255,8 @@ Example clients should poll with a finite timeout, display API errors and preser
 
 ## Evidence and supervision
 
+For each simulated tool reply, set `source` to `synthetic` with `evidence: []` when generating a response without a recorded step. Use `reference` with one or more exact step IDs returned by the evidence search for this run when the simulation uses those steps. The supervisor generates both kinds of replies. A citation does not imply identical output. Omit `source` for host controls. Older replies without this field have unspecified origin. The executor receives only the call ID and output.
+
 Each frozen reference can carry the effective system prompt and the complete tool
 catalog offered to the historical agent, including tools it never called. Supply
 only authorized model-visible information. Exclude credentials, connection
