@@ -30,6 +30,12 @@ const call = z.strictObject({ id, tool: id, args: z.unknown(), control: control.
 const reply = z.strictObject({
   id,
   output: z.unknown(),
+  source: z
+    .enum(['synthetic', 'reference'])
+    .optional()
+    .describe(
+      'Simulated reply origin. Use reference only with cited steps read for this run. Omit for host controls.',
+    ),
   evidence: z.array(id).optional(),
   assessment: json.optional(),
 });

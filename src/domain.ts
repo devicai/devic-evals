@@ -76,7 +76,13 @@ export interface Turn {
 export interface Decision {
   verdict: 'pass' | 'review' | 'fail';
   observation: string;
-  replies: { id: string; output: unknown; evidence?: string[]; assessment?: Json }[];
+  replies: {
+    id: string;
+    output: unknown;
+    source?: 'synthetic' | 'reference';
+    evidence?: string[];
+    assessment?: Json;
+  }[];
   patch?: Json;
 }
 export interface Run {
@@ -505,7 +511,7 @@ export function decision(x: unknown, r: Run, t: Turn): Decision {
     'State changes require calls',
   );
   for (const rep of x.replies) {
-    fields(rep, 'id output evidence assessment');
+    fields(rep, 'id output source evidence assessment');
     assert(
       t.calls.some((c) => c.id === rep.id) &&
         'output' in rep &&
@@ -517,6 +523,16 @@ export function decision(x: unknown, r: Run, t: Turn): Decision {
         (unique(rep.evidence) && rep.evidence.every((k) => r.readSteps.includes(k))),
       'Cite only evidence read for this run',
     );
+    // Older clients omit provenance. Never infer it just because the output
+    // happens to match a recorded value.
+    if (rep.source !== undefined) {
+      const cited = Array.isArray(rep.evidence) && rep.evidence.length > 0;
+      assert(
+        !t.calls.find((c) => c.id === rep.id)?.control &&
+          rep.source === (cited ? 'reference' : 'synthetic'),
+        'Only simulated replies have a source. Use reference with cited steps or synthetic without steps',
+      );
+    }
   }
   assert(
     x.replies.length === t.calls.length && unique(x.replies.map((a) => a.id)),

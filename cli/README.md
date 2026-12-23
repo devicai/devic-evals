@@ -236,6 +236,7 @@ The recorded reference may be a partial or synthetic trace.
   experiment's `datasetId`. Split on the last colon. Select the reference with
   ID `orders:west` and its third recorded step, `steps[2]`. Position counts
   all recorded steps before filtering, independently of the evaluated turn.
+- For each simulated tool reply, set `source` to `synthetic` with `evidence: []` when generating a response without a recorded step. Use `reference` with one or more exact step IDs returned by the evidence search for this run when the simulation uses those steps. The supervisor generates both kinds of replies. A citation does not imply identical output. Omit `source` for host controls. Older replies without this field have unspecified origin. The executor receives only the call ID and output.
 - During live supervision, use `evidence` to read case steps before citing them.
   This leased search updates the run's evidence history. The read-only `source`
   command cannot authorize a new citation.

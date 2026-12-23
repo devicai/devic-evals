@@ -61,6 +61,8 @@ function Response({ id, run, turn }: { id: string; run: Run; turn?: Turn }) {
               <details>
                 <summary>
                   {call.control ? 'Host output' : 'Simulated reply from supervisor'}
+                  {!call.control && reply?.source === 'reference' && ' · Based on references'}
+                  {!call.control && reply?.source === 'synthetic' && ' · Synthetic'}
                 </summary>
                 <JsonView
                   label={call.tool + ' output'}
