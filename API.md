@@ -206,9 +206,10 @@ remains responsible for [context management](#host-reporting).
 
 ## Host API
 
-- GET /runs/:runId/input returns the initial input, model and optional catalog selection. The host keeps its original prompt and tools.
+- GET /runs/:runId/input returns the initial input, model, optional catalog selection and `supportsEndOnWait:true` when available. The host keeps its original prompt and tools.
 - POST /runs/:runId/turns appends one turn with a stable id, integer seq starting at 1, text, calls, final and optional usage. Include every assistant message. A terminal turn has no calls.
 - GET /runs/:runId/turns/:turnId/output returns `{ready:false}` or `{ready:true,replies:[{id,output}]}`. Wait until ready, never fall back to real tools. Only deliver replies to the executor.
+- A host that understands `supportsEndOnWait:true` may send `canEndOnWait:true` on a non-final turn containing a simulated call, only on the last fragment of an inference. Omit it otherwise. When a simulated tool suspends the agent and no resumption is in scope, the supervisor may set `endOnWait:true` alongside `verdict`, `observation` and **all** normal replies. This applies the patch, opens run grading once and returns `endOnWait:true` alongside `ready:true` in the output. Record all tool results, stop this run without another inference and leave grading to the supervisor. Never inspect tool output to decide this. A planned resumption goes in the normal reply instead. Omitted or false means normal flow. This does not imply a pass or change the original turn's `final` flag.
 
 ### History before turn 1
 

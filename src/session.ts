@@ -162,8 +162,9 @@ function resolve(r: Run, t: Turn, answer: Decision, author: string) {
         writable: true,
       });
   }
-  r.status = t.final ? 'grading' : 'ready';
-  if (t.final) r.resultEvent = randomUUID();
+  const finished = t.final || answer.endOnWait === true;
+  r.status = finished ? 'grading' : 'ready';
+  if (finished) r.resultEvent = randomUUID();
 }
 export function respond(e: Experiment, id: string, body: unknown, author: string) {
   conflict(e.status !== 'cancelled', 'Cancelled');
@@ -257,6 +258,7 @@ export function output(r: Run, id: string) {
   if (!decision) return { ready: false };
   return {
     ready: true,
+    ...(decision.endOnWait && { endOnWait: true }),
     replies: t.calls.map((c) => ({
       id: c.id,
       output: decision.replies.find((x) => x.id === c.id)!.output,

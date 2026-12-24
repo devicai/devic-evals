@@ -372,6 +372,7 @@ export class Evaluations {
     const r = findRun(e, run);
     const d = await this.db.getDataset(a.scope, e.datasetId);
     return {
+      supportsEndOnWait: true,
       input: context(e, d, r).input,
       ...(r.contextVariantId
         ? { contextVariant: e.contextVariants?.find((v) => v.id === r.contextVariantId) }

@@ -257,6 +257,7 @@ test('health, OpenAPI, access, tenant boundaries and idempotent launch', async (
   expect(await api(run + '/input', undefined, { 'x-api-key': host })).toEqual({
     input: data.cases[0].input,
     model: 'baseline',
+    supportsEndOnWait: true,
   });
   expect((await api('/experiments')).data.length).toBeGreaterThan(0);
   await api(path + '/cancel', {}, {}, 200);
@@ -631,6 +632,7 @@ test('host-only MCP keys cannot access supervisor context or change experiment r
       ),
     ).toBe(true);
     expect(await invoke(client, 'get_run_input', run)).toEqual({
+      supportsEndOnWait: true,
       model: 'baseline',
       input: data.cases[0].input,
     });
@@ -1250,7 +1252,11 @@ test('supervisor drafts an input and the host receives the frozen value for each
   for (const r of experiment.runs) {
     const run = path + '/runs/' + r.id;
     const c = r.caseId === 'new' ? sample : reference;
-    expect(await api(run + '/input')).toEqual({ model: r.model, input: c.input });
+    expect(await api(run + '/input')).toEqual({
+      supportsEndOnWait: true,
+      model: r.model,
+      input: c.input,
+    });
     const ctx = await api(run + '/context', undefined, { 'x-evals-lease': lease.leaseId });
     expect(ctx.inputSource).toEqual(c.inputSource);
     expect(ctx.input).toEqual(c.input);
