@@ -238,7 +238,7 @@ test('parallel replies are matched by ID. State stays per run, cancellation fenc
     respond(e, t.eventId, { ...decision, replies: [replies[0], replies[0]] }, 'agent'),
   ).toThrow();
   respond(e, t.eventId, { ...decision, replies, patch: { created: true } }, 'agent');
-  expect(output(r, t.id).replies!.map((x) => x.id)).toEqual(['a', 'b']);
+  expect(output(r, t.id)).toEqual({ ready: true, replies: [replies[1], replies[0]] });
   expect(e.runs[1].state).toEqual({});
   cancel(e);
   expect(pending(e)).toBeUndefined();
@@ -314,4 +314,61 @@ test('attribute supervisor inference to one provider and compare prompt addition
       'judge',
     ),
   ).toThrow();
+});
+
+test('a simulated wait records every reply and grades this run exactly once', () => {
+  const e = fresh();
+  const r = e.runs[0];
+  const calls = ['one', 'two'].map((id) => ({ id, tool: 'custom', args: {} }));
+  const request = { ...message, calls, final: false, canEndOnWait: true };
+  const t = turn(r, request);
+  const replies = calls.map(({ id }) => ({ id, output: { pending: true } }));
+  const answer = {
+    ...decision,
+    verdict: 'review',
+    endOnWait: true,
+    patch: { pending: true },
+    replies,
+  };
+  expect(() => respond(e, t.eventId, { ...answer, replies: replies.slice(1) }, 'agent')).toThrow();
+  expect(() => respond(e, t.eventId, { ...answer, endOnWait: 'true' }, 'agent')).toThrow();
+  expect(r.status).toBe('waiting');
+  respond(e, t.eventId, answer, 'agent');
+  const event = r.resultEvent!;
+  expect(event).toBeTruthy();
+  expect(turn(r, request)).toBe(t);
+  expect(respond(e, t.eventId, answer, 'agent').status).toBe('duplicate');
+  expect(r.resultEvent).toBe(event);
+  expect(t.final).toBe(false);
+  expect(r.status).toBe('grading');
+  expect(r.state).toEqual({ pending: true });
+  expect(output(r, t.id)).toEqual({ ready: true, endOnWait: true, replies });
+  expect(() => turn(r, { ...message, seq: 2, id: 'later' })).toThrow();
+  respond(e, event, value, 'agent');
+  expect(r.status).toBe('completed');
+  expect(e.runs[1].status).toBe('ready');
+});
+
+test('only an opted-in simulated turn may end on wait, never tool payloads', () => {
+  const e = fresh();
+  const call = { id: 'one', tool: 'custom', args: {} };
+  const control = { kind: 'search', names: [], source: 'native', output: {} };
+  const request = { ...message, final: false, calls: [call] };
+  const replies = [{ id: call.id, output: { endOnWait: true } }];
+  for (const r of e.runs) {
+    expect(() => turn(r, { ...message, canEndOnWait: true })).toThrow();
+    expect(() =>
+      turn(r, { ...request, canEndOnWait: true, calls: [{ ...call, control }] }),
+    ).toThrow();
+    const t = turn(r, r === e.runs[0] ? request : { ...request, canEndOnWait: true });
+    if (!t.canEndOnWait) {
+      expect(() => turn(r, { ...request, canEndOnWait: true })).toThrow();
+      expect(() =>
+        respond(e, t.eventId, { ...decision, replies, endOnWait: true }, 'agent'),
+      ).toThrow();
+    }
+    respond(e, t.eventId, { ...decision, replies }, 'agent');
+    expect(output(r, t.id)).toEqual({ ready: true, replies });
+    expect(r.status).toBe('ready');
+  }
 });

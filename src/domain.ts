@@ -66,6 +66,7 @@ export interface Turn {
   text: string;
   calls: { id: string; tool: string; args: unknown; control?: Control }[];
   final: boolean;
+  canEndOnWait?: true;
   usage?: Usage;
   eventId: string;
   createdAt: string;
@@ -74,6 +75,7 @@ export interface Turn {
   author?: string;
 }
 export interface Decision {
+  endOnWait?: boolean;
   verdict: 'pass' | 'review' | 'fail';
   observation: string;
   replies: {
@@ -420,7 +422,7 @@ export function validateUsage(u: unknown): asserts u is Usage {
   );
 }
 export function turn(run: Run, x: unknown): Turn {
-  fields(x, 'id seq text calls final usage visibleTools catalogId contextReport');
+  fields(x, 'id seq text calls final canEndOnWait usage visibleTools catalogId contextReport');
   if (x.contextReport !== undefined) {
     const report = parse(contextReportSchema, x.contextReport, 'context report');
     if (report.compaction?.usage) validateUsage(report.compaction.usage);
@@ -442,6 +444,11 @@ export function turn(run: Run, x: unknown): Turn {
     if (c.control !== undefined) parse(control, c.control);
     assert(string(c.id) && string(c.tool) && 'args' in c, 'Invalid call');
   }
+  assert(
+    x.canEndOnWait === undefined ||
+      (x.canEndOnWait === true && !x.final && x.calls.some((c) => !c.control)),
+    'Wait support requires a non-final simulated call',
+  );
   assert(unique(x.calls.map((c) => c.id)), 'Duplicate call ID');
   if (x.usage !== undefined) {
     const u = x.usage;
@@ -458,6 +465,7 @@ export function turn(run: Run, x: unknown): Turn {
           text,
           calls,
           final,
+          ...(prev.canEndOnWait ? { canEndOnWait: true } : {}),
           ...(prev.contextReport ? { contextReport: prev.contextReport } : {}),
           ...(prev.inferenceUsage ? { usage: prev.inferenceUsage } : usage ? { usage } : {}),
           ...(prev.visibleTools ? { visibleTools: prev.visibleTools } : {}),
@@ -497,7 +505,12 @@ export function turn(run: Run, x: unknown): Turn {
   return t;
 }
 export function decision(x: unknown, r: Run, t: Turn): Decision {
-  fields(x, 'verdict observation replies patch');
+  fields(x, 'verdict observation replies patch endOnWait');
+  assert(
+    x.endOnWait === undefined ||
+      (typeof x.endOnWait === 'boolean' && (!x.endOnWait || t.canEndOnWait === true)),
+    'Host did not offer a simulated wait on this turn',
+  );
   assert(
     typeof x.verdict === 'string' &&
       ['pass', 'review', 'fail'].includes(x.verdict) &&

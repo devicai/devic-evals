@@ -349,6 +349,12 @@ assistant may have stopped. Do not loop forever.
      such as an empty list or a "not found" error. Keep the recorded format. Leave
      `evidence` out and say in the observation that the reply is inferred.
    - If the arguments are wrong, return the error the tool would give. Do not fix them.
+   If a tool suspends execution, simulate the planned response in its normal output
+   when the case supplies one. A request alone never constitutes approval. If the
+   case stops at a wait and the current turn offers `canEndOnWait: true`, include
+   `"endOnWait": true` beside `replies`. Answer every call and explain the wait.
+   Grade the actual behavior separately. A pending background job alone does
+   not suspend the agent. Never contact real users or services.
 4. If a call changes something, save it in `patch` so that later replies agree with it.
    `patch` replaces whole top-level keys of the state, and `null` deletes a key.
 5. Answer:
