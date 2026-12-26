@@ -188,11 +188,15 @@ export const tools = [
   tool(
     'createDataset',
     'create_dataset',
-    'Freeze full case inputs. Set inputSource to {kind:reference, referenceId} for verbatim inputs or {kind:synthetic, generator} for supervisor variations. inputPreview is display only. Include the historical system prompt and complete offered tool catalog when recorded.',
+    'Freeze full case inputs. Set parentId to the latest snapshot ID to save a new immutable version with inherited origin and project. Set inputSource to {kind:reference, referenceId} for verbatim inputs or {kind:synthetic, generator} for supervisor variations. inputPreview is display only. Include the historical system prompt and complete offered tool catalog when recorded.',
     true,
     {
       name: id,
       projectId: id.optional(),
+      parentId: id.optional(),
+      origin: z
+        .strictObject({ system: id, kind: id, id, name: id, projectId: id.optional() })
+        .optional(),
       cases: z.array(
         z.strictObject({
           id,

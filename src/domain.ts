@@ -32,6 +32,10 @@ export interface Reference {
   steps: Step[];
 }
 export interface Dataset {
+  seriesId?: string;
+  version?: number;
+  parentId?: string;
+  origin?: { system: string; kind: string; id: string; name: string; projectId?: string };
   projectId?: string;
   archivedAt?: string;
   id: string;
@@ -209,7 +213,17 @@ function finite(x: unknown): x is number {
   return typeof x === 'number' && Number.isFinite(x);
 }
 export function dataset(d: unknown): Dataset {
-  fields(d, 'name cases references projectId');
+  fields(d, 'name cases references projectId parentId origin');
+  if (d.parentId !== undefined) assert(string(d.parentId), 'Invalid parent ID');
+  if (d.origin !== undefined) {
+    fields(d.origin, 'system kind id name projectId');
+    const o = d.origin;
+    assert(
+      [o.system, o.kind, o.id, o.name].every(string) &&
+        (o.projectId === undefined || string(o.projectId)),
+      'Invalid dataset origin',
+    );
+  }
   assert(d.projectId === undefined || string(d.projectId), 'Invalid project');
   assert(
     string(d.name) && Array.isArray(d.cases) && d.cases.length > 0 && Array.isArray(d.references),
@@ -260,7 +274,8 @@ export function dataset(d: unknown): Dataset {
     checkInitialInput(c, c.referenceIds, recorded);
     cases.add(c.id);
   }
-  return { ...d, id: randomUUID(), createdAt: now() } as Dataset;
+  const id = randomUUID();
+  return { ...d, id, seriesId: id, version: 1, createdAt: now() } as Dataset;
 }
 export function schema(s: unknown): ValidateFunction {
   assert(
