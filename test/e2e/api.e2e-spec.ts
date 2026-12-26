@@ -1329,3 +1329,24 @@ test('host history is separate from turns, evidence and scores, including legacy
     }
   }
 });
+
+test('immutable dataset versions keep origin, isolate workspaces, reject stale writes and retry safely', async () => {
+  const origin = { system: 'example', kind: 'agent', id: 'a', name: 'Test' };
+  const root = await api('/datasets', { ...data, origin });
+  expect(root).toMatchObject({ seriesId: root.id, version: 1, origin });
+  const body = { ...data, parentId: root.id, name: 'Updated' };
+  await api('/datasets', body, { 'x-client-uid': 'b' }, 404);
+  await api('/datasets', { ...body, origin: { ...origin, id: 'b' } }, {}, 409);
+  const [v2, retry] = await Promise.all([api('/datasets', body), api('/datasets', body)]);
+  expect(retry).toEqual(v2);
+  expect(v2).toMatchObject({ seriesId: root.id, version: 2, parentId: root.id, origin });
+  await api('/datasets', { ...body, name: 'Stale' }, {}, 409);
+  const v3 = await api('/datasets', { ...body, parentId: v2.id, name: 'Next' });
+  expect(v3).toMatchObject({ seriesId: root.id, version: 3, parentId: v2.id, origin });
+  expect(await api('/datasets/' + root.id)).toEqual(root);
+  expect((await api('/datasets')).data).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: v2.id, seriesId: root.id, version: 2, origin }),
+    ]),
+  );
+});

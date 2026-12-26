@@ -501,3 +501,11 @@ The default extension name follows Operator and ShellPilot, `clientUID`. A host 
 Use `contextVariants: [{"id":"baseline"},{"id":"candidate","promptAppend":"Verify the source before saving."}]` with a host that supports prompt additions. The host appends the instruction to the evaluated agent's developer message for that run only and echoes the complete variant at startup. Existing hosts that cannot apply a variant must reject it. The limit is 16,000 characters.
 
 An external supervisor can send `supervisor: {"provider":"example","model":"judge"}` alongside `supervisorUsage` in an event response. Both fields are immutable on retry. Experiment list entries include run counts (`runs`, `completed`) and combined `costUsd` (null when incomplete). Dataset lists include `origins` derived from case input provenance.
+
+### Dataset versions
+
+`POST /datasets` accepts a complete snapshot and an optional `parentId` pointing at the latest visible version. The first snapshot may include an `origin` with string fields `system`, `kind`, `id`, `name` and optional `projectId`. This is descriptive metadata supplied by the importer. It grants no permissions and the standalone service never contacts the source. The MCP tool `create_dataset` accepts the same fields.
+
+The list and detail include `seriesId` and `version`. Existing datasets are version 1 in their own series. Group by series, never by display name. Each child inherits the parent’s origin and project and gets a new immutable ID. A retry of the same snapshot with the same parent returns the existing child. A competing edit returns HTTP 409. Fetch the newest version before retrying. Archived parents must be restored first.
+
+Pass the exact snapshot ID as `datasetId` to an experiment. A new snapshot never retargets a previous experiment. The list continues to return individual snapshots with the usual pagination and archive controls.
