@@ -104,8 +104,16 @@ export class Store {
       });
       return value;
     } catch (error) {
-      if ((error as { code?: number }).code !== 11000 || kind === 'datasets' || kind === 'projects')
-        throw error;
+      if ((error as { code?: number }).code !== 11000 || kind === 'projects') throw error;
+      if (kind === 'datasets') {
+        const current = await this.getDataset(s, value.id);
+        conflict(
+          !!current.parentId &&
+            isDeepStrictEqual(current, { ...value, createdAt: current.createdAt }),
+          'Dataset already revised. Reload the latest version.',
+        );
+        return current as T;
+      }
       if (kind === 'drafts') {
         const current = await this.owner(s, value.id);
         const input = value as Draft;
@@ -213,6 +221,10 @@ export class Store {
         createdAt: x.createdAt,
         ...(kind === 'datasets'
           ? {
+              seriesId: x.seriesId ?? x.id,
+              version: x.version ?? 1,
+              ...(x.origin && { origin: x.origin }),
+              ...(x.parentId && { parentId: x.parentId }),
               cases: x.cases.length,
               references: x.references.length,
               origins: [
@@ -282,7 +294,8 @@ export class Store {
     throw new ConflictException('Concurrent changes. Retry with the same identity.');
   }
   async getDataset(s: Scope, id: string): Promise<Dataset> {
-    return JSON.parse((await this.find('datasets', s, id)).payload);
+    const item = JSON.parse((await this.find('datasets', s, id)).payload);
+    return { seriesId: id, version: 1, ...item };
   }
   async launched(s: Scope, id: string, hash: string) {
     const row = await this.entries.findOne({ _id: id, scope: key(s), kind: 'experiments' }).lean();

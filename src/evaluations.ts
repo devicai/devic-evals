@@ -225,6 +225,24 @@ export class Evaluations {
   }
   async createDataset(a: Actor, body: unknown) {
     const d = dataset(body);
+    if (d.parentId) {
+      const parent = await this.db.getDataset(a.scope, d.parentId);
+      conflict(!parent.archivedAt, 'Restore the parent dataset before revising it');
+      conflict(
+        !d.projectId || d.projectId === parent.projectId,
+        'Cannot change project in a revision',
+      );
+      conflict(
+        !d.origin || isDeepStrictEqual(d.origin, parent.origin),
+        'Cannot change dataset origin',
+      );
+      if (parent.origin) d.origin = parent.origin;
+      if (parent.projectId) d.projectId = parent.projectId;
+      d.seriesId = parent.seriesId ?? parent.id;
+      d.version = (parent.version ?? 1) + 1;
+      // One successor per snapshot, even with concurrent writers and without transactions.
+      d.id = 'dv-' + launchId(a.scope, d.parentId);
+    }
     if (d.projectId) await this.activeProject(a, d.projectId);
     return this.db.create('datasets', a.scope, d);
   }
