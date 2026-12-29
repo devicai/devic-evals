@@ -1,3 +1,4 @@
+import { verdictCounts } from './verdicts';
 import { billing } from './billing';
 import {
   Injectable,
@@ -235,6 +236,7 @@ export class Store {
               mode: x.mode,
               runs: x.runs.length,
               completed: (x as Experiment).runs.filter((r) => r.status === 'completed').length,
+              verdicts: verdictCounts(x as Experiment),
               costUsd: billing(x).combined.costUsd,
               status: x.status,
               models: x.models,
