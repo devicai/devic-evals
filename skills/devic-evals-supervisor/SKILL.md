@@ -388,6 +388,8 @@ facts that can be checked in the turn.
 
 ### A result
 
+Use concise Markdown in human-readable assessment fields when the schema allows it and in the user-facing report. Lead with the outcome, then use short bullets with **Expected**, **Observed** and **Evidence** in the user's language. Format tool names and field names as inline code. Cite only recorded turns and mention missing evidence. Keep verdicts, identifiers, tool payloads and the JSON envelope unchanged. Never wrap the submitted JSON in a Markdown fence.
+
 The event includes `schema`. For a run, read it whole with `context`. For the
 experiment, `results` lists the run IDs as `scope`: read the context of each one.
 Then send a value that matches the schema:
